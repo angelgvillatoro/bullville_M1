@@ -80,6 +80,7 @@ footer{color:var(--mute);font-size:13px;text-align:center;padding:0 16px 30px}
 .mv .tag{justify-self:start}
 .mv:hover{border-color:var(--dc)}
 .seen{color:var(--ok);font-weight:700}
+.tag.alt{background:light-dark(#e3eef7,#22313d);color:light-dark(#1d4f73,#a9cbe6)} .tag.book{background:light-dark(#efe7d6,#3a3324);color:light-dark(#6b4e12,#e8cf9a)}
 .note.stop{border-left-color:var(--red);background:light-dark(#fdecee,#341a1f)}
 .steps.one{grid-template-columns:minmax(0,1fr)}
 .result{flex:1 1 100%;font:700 26px/1.1 "Barlow Condensed",sans-serif;color:var(--d)}
@@ -113,8 +114,9 @@ footer{color:var(--mute);font-size:13px;text-align:center;padding:0 16px 30px}
       <div>
         <div class="animfig"><svg id="svgRoot" viewBox="0 0 900 520" role="img" aria-label="3D view of the current position. Drag to rotate." style="touch-action:none;cursor:grab"><g id="scene"></g></svg></div>
         <div class="ctrl" id="ctrl" hidden><button class="btn primary" id="anPlay">Play</button><input type="range" id="anRange" min="0" max="1000" value="0" aria-label="Animation position"><span class="readout" id="anRead"></span></div>
-        <div class="row"><button class="btn" id="viewReset">Reset view</button><button class="btn" id="xrayBtn" aria-pressed="false">X-ray partner</button><span class="lead" style="margin:0">Drag the figures to rotate.</span></div>
+        <div class="row"><button class="btn" id="viewReset">Reset view</button><button class="btn" id="xrayBtn" aria-pressed="false">X-ray partner</button><button class="btn" id="wBtn" aria-pressed="false">Weight</button><span class="lead" style="margin:0">Drag the figures to rotate.</span></div>
         <div class="keyrow" id="keyrow"></div>
+        <p class="lead" id="wLegend" hidden style="font-size:14px">Ringed dot: each body’s centre of mass, with the point under it on the mat. Shaded outline: the base it stands on. Red: the weight is outside the base and not resting on the other body, so gravity is pulling that body over.</p>
       </div>
       <div class="panel" id="side"></div>
     </div>
@@ -220,7 +222,7 @@ V.norm=a=>V.mul(a,1/(V.len(a)||1));
 /* Body in cm (adult ~185 cm). Every part is a solid capsule: bodies never pass through each other. */
 const BODY={spine:52,shW:20,hipW:10,neck:14,ua:31,fa:28,th:46,sh:46};
 const PARTS=[ // name, joint a, joint b, radius, limb, colour
- ["torso","P","chest",13,"core","b"],["shoulders","Ls","Rs",7,"core","b"],["hips","Lh","Rh",9,"core","b"],["neck","N","H",5,"core","b"],["head","H","H",11,"core","b"],
+ ["lumbar","P","mid",12,"core","b"],["torso","mid","chest",13,"core","b"],["shoulders","Ls","Rs",7,"core","b"],["hips","Lh","Rh",9,"core","b"],["neck","N","H",5,"core","b"],["head","H","H",11,"core","b"],
  ["Lua","Ls","Le",5.5,"LA","l"],["Lfa","Le","Lw",4.5,"LA","l"],["Lhand","Lw","Lw",5,"LA","l"],["Rua","Rs","Re",5.5,"RA","r"],["Rfa","Re","Rw",4.5,"RA","r"],["Rhand","Rw","Rw",5,"RA","r"],
  ["Lth","Lh","Lk",8,"LL","l"],["Lsh","Lk","La",6,"LL","l"],["Lft","La","La",5.5,"LL","l"],["Rth","Rh","Rk",8,"RL","r"],["Rsh","Rk","Ra",6,"RL","r"],["Rft","Ra","Ra",5.5,"RL","r"]];
 const ROOT={Lua:1,Rua:1,Lth:1,Rth:1};
@@ -231,11 +233,16 @@ function ik(root,target,a,b,pole){let ax=V.sub(target,root),d=V.len(ax);const n=
   const x=(a*a-b*b+d*d)/(2*d),h=Math.sqrt(Math.max(0,a*a-x*x));let p=V.sub(pole,V.mul(n,V.dot(pole,n)));p=V.norm(p);return[V.add(V.add(root,V.mul(n,x)),V.mul(p,h)),target]}
 function skeleton(s){const up=V.norm(s.up);let fw=V.sub(s.fw,V.mul(up,V.dot(s.fw,up)));fw=V.norm(fw);const left=V.norm(V.cross(up,fw)),right=V.mul(left,-1);
   let hdir=V.norm(s.hd?V.add(up,s.hd):up);const hc=V.dot(hdir,up);if(hc<.5){const pp=V.norm(V.sub(hdir,V.mul(up,hc)));hdir=V.add(V.mul(up,.5),V.mul(pp,.866))} // neck: max 60° from the spine
-  const N=V.add(s.P,V.mul(up,BODY.spine)),sb=V.sub(N,V.mul(up,4)),J={P:s.P,N,H:V.add(N,V.mul(hdir,BODY.neck)),Ls:V.add(sb,V.mul(left,BODY.shW)),Rs:V.add(sb,V.mul(right,BODY.shW)),Lh:V.add(s.P,V.mul(left,BODY.hipW)),Rh:V.add(s.P,V.mul(right,BODY.hipW)),up,fw,left};
+  let cu=s.cu?V.norm(s.cu):up;{const c=V.dot(cu,up);if(c<.64){const pp=V.norm(V.sub(cu,V.mul(up,c)));cu=V.add(V.mul(up,.64),V.mul(pp,.768))}} // spine: max 50°
+  let cf=V.sub(fw,V.mul(cu,V.dot(fw,cu)));cf=V.len(cf)>.1?V.norm(cf):fw;const cl=V.norm(V.cross(cu,cf));
+  if(s.cu){hdir=V.norm(s.hd?V.add(cu,s.hd):cu);const h2=V.dot(hdir,cu);if(h2<.5){const pp=V.norm(V.sub(hdir,V.mul(cu,h2)));hdir=V.add(V.mul(cu,.5),V.mul(pp,.866))}}
+  const mid=V.add(s.P,V.mul(up,20)),N=V.add(mid,V.mul(cu,BODY.spine-20)),sb=V.sub(N,V.mul(cu,4));
+  const sh=(sd,hand)=>{const b=V.add(sb,V.mul(sd,BODY.shW));if(!hand)return b;const v=V.sub(hand,b),dl=V.len(v),d=V.mul(v,1/(dl||1)),k=Math.min(1,Math.max(0,(BODY.ua+BODY.fa-6-dl)/10));return V.add(b,V.mul(V.add(V.mul(cf,3.5*Math.max(0,V.dot(d,cf))),V.mul(cu,2.5*Math.max(0,V.dot(d,cu)))),k))}; // the shoulder blade follows the hand a little
+  const J={P:s.P,mid,N,H:V.add(N,V.mul(hdir,BODY.neck)),Ls:sh(cl,s.LW),Rs:sh(V.mul(cl,-1),s.RW),Lh:V.add(s.P,V.mul(left,BODY.hipW)),Rh:V.add(s.P,V.mul(right,BODY.hipW)),up,fw,left,cu};
   const two=(root,mid,end,l1,l2)=>{const m=V.add(root,V.mul(V.norm(V.sub(mid,root)),l1));return[m,V.add(m,V.mul(V.norm(V.sub(end,m)),l2))]};
   [J.Le,J.Lw]=s.LEt?two(J.Ls,s.LEt,s.LW,BODY.ua,BODY.fa):ik(J.Ls,s.LW,BODY.ua,BODY.fa,s.LEp);[J.Re,J.Rw]=s.REt?two(J.Rs,s.REt,s.RW,BODY.ua,BODY.fa):ik(J.Rs,s.RW,BODY.ua,BODY.fa,s.REp);
   for(const k of["L","R"]){if(s[k+"Kt"]){[J[k+"k"],J[k+"a"]]=two(J[k+"h"],s[k+"Kt"],s[k+"A"],BODY.th,BODY.sh)}else if(s[k+"T"]){J[k+"k"]=V.add(J[k+"h"],V.mul(V.norm(s[k+"T"]),BODY.th));J[k+"a"]=V.add(J[k+"k"],V.mul(V.norm(s[k+"S"]),BODY.sh))}else[J[k+"k"],J[k+"a"]]=ik(J[k+"h"],s[k+"A"],BODY.th,BODY.sh,s[k+"Kp"])}
-  J.chest=V.add(s.P,V.mul(up,BODY.spine-8));if(s.th)J.thumb=V.norm(s.th);
+  J.chest=V.add(mid,V.mul(cu,BODY.spine-28));if(s.th)J.thumb=V.norm(s.th);
   J.bend={};const PO={Le:s.LEp,Re:s.REp,Lk:s.LKp,Rk:s.RKp};
   for(const[r,m,e]of CHAINS){const n=V.norm(V.sub(J[e],J[r])),off=V.sub(J[m],V.add(J[r],V.mul(n,V.dot(V.sub(J[m],J[r]),n))));J.bend[m]=V.len(off)>1?V.norm(off):V.norm(PO[m]||fw)}
   return J}
@@ -252,11 +259,12 @@ function frameOf(s){const up=V.norm(s.up);const fw=V.norm(V.sub(s.fw,V.mul(up,V.
 const toLoc=(F,v)=>[V.dot(v,F.l),V.dot(v,F.up),V.dot(v,F.fw)];
 const MIDT=["LEt","REt","LKt","RKt"],MIDJ={LEt:"Le",REt:"Re",LKt:"Lk",RKt:"Rk"},WDIR={LT:1,LS:1,RT:1,RS:1},PTS=["LW","RW","LA","RA"],DIRS=["LEp","REp","LKp","RKp","LT","LS","RT","RS","hd","th"];
 /* The torso turns as a solid (quaternion slerp). Hands and feet travel with the body; a hand or foot that stays put (planted, gripping) stays put in the world. */
-function poseAt(keys,who,t){let i=0;while(i<keys.length-2&&t>keys[i+1].t)i++;const A=keys[i][who],B=keys[i+1][who],u=ease(Math.min(1,Math.max(0,(t-keys[i].t)/(keys[i+1].t-keys[i].t))));
+function poseAt(keys,who,t){let i=0;while(i<keys.length-2&&t>keys[i+1].t)i++;const A=keys[i][who],B=keys[i+1][who],x=Math.min(1,Math.max(0,(t-keys[i].t)/(keys[i+1].t-keys[i].t))),s0=i===0||keys[i].stop,s1=i+2===keys.length||keys[i+1].stop,u=s0&&s1?ease(x):s0?2*x*x-x*x*x:s1?1-(2*(1-x)*(1-x)-(1-x)**3):x;
   const FA=frameOf(A),FB=FB_(B),P=V.lerp(A.P,B.P,u),q=Q.slerp(FA.q,FB.q,u),up=Q.rot(q,[0,1,0]),fw=Q.rot(q,[0,0,1]),o={P,up,fw};
   for(const k of MIDT){if(!A[k]&&!B[k])continue;const own=(K)=>{const J=skeleton(K);return J[MIDJ[k]]};const a=A[k]||own(A),b=B[k]||own(B);
     o[k]=V.lerp(V.lerp(a,b,u),V.add(P,Q.rot(q,V.lerp(toLoc(FA,V.sub(a,A.P)),toLoc(FB,V.sub(b,B.P)),u))),Math.min(1,Math.max(0,(V.len(V.sub(a,b))-8)/12)))}
   for(const k of PTS){const a=A[k]||B[k],b=B[k]||A[k];if(!a)continue;const world=V.lerp(a,b,u),loc=V.add(P,Q.rot(q,V.lerp(toLoc(FA,V.sub(a,A.P)),toLoc(FB,V.sub(b,B.P)),u))),w=Math.min(1,Math.max(0,(V.len(V.sub(a,b))-8)/12));o[k]=V.lerp(world,loc,w)}
+  if(A.cu||B.cu){const a=A.cu||A.up,b=B.cu||B.up;o.cu=Q.rot(q,V.lerp(toLoc(FA,a),toLoc(FB,b),u))}
   for(const k of DIRS){const z=k==="hd"?[0,0,0]:null,a=A[k]||z||B[k],b=B[k]||z||A[k];if(!a)continue;o[k]=WDIR[k]?V.lerp(V.norm(a),V.norm(b),u):Q.rot(q,V.lerp(toLoc(FA,a),toLoc(FB,b),u))}
   return o}
 const FB_=frameOf;
@@ -274,7 +282,7 @@ function pairList(){if(PAIRS)return PAIRS;PAIRS=[];const all=[];for(const b of["
     if(lim&&(lim[0]==="Lfa"||lim[0]==="Rfa"||/hand/.test(lim[0]))&&(x[1][0]==="shoulders"||y[1][0]==="shoulders"))continue;
     PAIRS.push([x,y])}
   return PAIRS}
-const JOINTS=["P","N","H","Ls","Rs","Lh","Rh","Le","Lw","Re","Rw","Lk","La","Rk","Ra","chest"];
+const JOINTS=["P","mid","N","H","Ls","Rs","Lh","Rh","Le","Lw","Re","Rw","Lk","La","Rk","Ra","chest"];
 function shiftBody(J,d){for(const k of JOINTS)J[k]=V.add(J[k],d)}
 const CORE_R={P:13,chest:13,N:5,H:11,Ls:7,Rs:7,Lh:9,Rh:9};
 function solve(S,iters){const pairs=pairList();let worst=0;
@@ -315,6 +323,8 @@ const ANIM={
         D:{P:[-14,53,-20],up:[-.6,.6,-.5],fw:[-.6,-.75,-.2],LW:[-60,45,0],RW:[-38,34,-14],LEp:[0,.3,1],REp:[0,.3,-1],LA:[-6,25,30],RA:[20,8,-26],LKt:[-26,16,30],RKt:[-15,8,-41],LKp:[-.8,.3,.5],RKp:[-.5,-.3,-.8]}},
    {t:.72,A:{P:[-1,35,-8],up:[-.88,-.4,-.25],hd:[0,.4,0],fw:[-.35,.5,-.8],LW:[-40,40,-30],RW:[-44,34,-16],LEp:[.3,.4,-.8],REp:[.3,.6,.4],LA:[19,6,-37.5],RA:[30,7,12],LKp:[0,1,-.3],RKp:[0,1,0]},
         D:{P:[-20,50,-52],up:[-.55,-.1,-.83],hd:[0,0,0],fw:[-.6,-.3,.75],LW:[-62,8,-62],RW:[-36,32,-26],LEp:[0,.3,1],REp:[0,-1,0],LA:[10,24,-30],RA:[20,8,-26],RKt:[-15,8,-41],LKp:[-.5,.6,.5],RKp:[-.7,-.3,-.3]}},
+   {t:0.73,A:{P:[-0.94,35.3,-8.2],up:[-0.89,-0.38,-0.25],fw:[-0.05,0.62,-0.78],LW:[-39.33,39.97,-31.44],RW:[-44.04,35.25,-17.26],LA:[19.01,6.07,-36.31],RA:[30.1,7,11.96],LEp:[0.33,0.34,-0.8],REp:[0.3,0.6,0.39],LKp:[0.02,0.96,-0.33],RKp:[0.01,0.97,-0.04],hd:[0.01,0.39,-0.01]},
+        D:{P:[-19.76,49.27,-51.76],up:[-0.55,-0.1,-0.83],fw:[-0.78,-0.3,0.55],RKt:[-16.47,7.42,-39.56],LW:[-62.8,9.61,-61.15],RW:[-36.39,32.23,-26.16],LA:[9.07,23.77,-29.21],RA:[18.61,6.94,-25.11],LEp:[0,0.32,0.98],REp:[-0.02,-0.99,0.01],LKp:[-0.49,0.61,0.49],RKp:[-0.71,-0.29,-0.28],hd:[0,0,0]}},
    {t:.84,A:{P:[2,50,-18],up:[-.55,-.22,-.81],hd:[0,.2,0],fw:[0,-1,0],LW:[-42,26,-48],RW:[-12,22,-68],LEp:[-.6,.2,.4],REp:[.6,.3,-.5],LA:[22,7,22],RA:[35,7,10],LKp:[-.5,-.2,-.8],RKp:[-.6,-.2,-.8]},
         D:{P:[-8,13,-40],up:[-.6,0,-.8],fw:[0,1,0],LW:[-5,20,-80],RW:[-34,28,-48],LEp:[.5,.5,-.3],REp:[-.6,-.6,.4],LA:[24,8,-30],RA:[-18,8,-4],LKp:[.2,1,-.2],RKp:[-.2,1,.2]}},
    {t:1,A:{P:[5,50,-14],up:[-.43,.7,-.57],hd:[0,0,0],fw:[-.42,-.71,-.56],LW:[-25,29,-46],RW:[-9,29,-58],LEp:[-.8,-.2,.6],REp:[.8,-.2,-.6],LA:[22,7,25],RA:[38,7,13],LKp:[-.6,-.3,-.8],RKp:[-.6,-.3,-.8]},
@@ -341,11 +351,11 @@ const ANIM={
    {t:.25,A:{P:[0,22,0],up:[-1,0,0],hd:[0,0,0],fw:[0,.45,.89],LW:[-15.8,49.6,20.4],RW:[-42,22,20],LEt:[-39.7,59.8,13.2],LEp:[0,.4,-1],REp:[.3,-.6,.6],REt:[-29,17,20],LA:[34,7,-16],RA:[30,7,6],LKp:[.7,.5,.2],RKp:[0,1,.3]},
         D:{P:[-2,53,0],up:[-.25,.97,0],fw:[-.97,-.25,0],LW:[-34,36,12],RW:[-58,8,-24],LEp:[0,0,1],REp:[0,.3,-1],LA:[22,8,24],RA:[22,8,-24],LKt:[-22,8,31],RKt:[-22,8,-31],LKp:[-.89,-.36,.29],RKp:[-.89,-.36,-.29]}},
    {t:.5,A:{P:[8,22,-18],up:[-.95,0,.3],hd:[0,0,0],fw:[.29,.45,.84],LW:[-2.6,48.6,23.7],RW:[-40,20,14],LEt:[-27.7,48.8,14.6],LEp:[0,.4,-1],REp:[.3,-.6,.6],REt:[-29,17,20],LA:[30,7,-36],RA:[22,7,-10],LKp:[.7,.5,.2],RKp:[0,1,.3]},
-        D:{P:[-2,47,0],up:[-.25,.97,0],fw:[-.97,-.25,0],LW:[-34,36,12],RW:[-58,8,-24],LEp:[0,0,1],REp:[0,.3,-1],LA:[22,8,24],RA:[22,8,-24],LKt:[-22,8,31],RKt:[-22,8,-31],LKp:[-.89,-.36,.29],RKp:[-.89,-.36,-.29]}},
+        D:{P:[-2,47,0],up:[-.25,.97,0],fw:[-.97,-.25,0],cu:[-.76,.65,0],hd:[-.2,-.2,0],LW:[-34,36,12],RW:[-58,8,-24],LEp:[0,0,1],REp:[0,.3,-1],LA:[22,8,24],RA:[22,8,-24],LKt:[-22,8,31],RKt:[-22,8,-31],LKp:[-.89,-.36,.29],RKp:[-.89,-.36,-.29]}},
    {t:.75,A:{P:[8,22,-18],up:[-.95,0,.3],hd:[0,0,0],fw:[.29,.45,.84],LW:[-13.1,50,17.8],RW:[-40,20,14],LEt:[-29.1,62.9,5.2],LEp:[0,.4,-1],REp:[.3,-.6,.6],REt:[-25.1,30.7,18.2],LA:[30,7,-30],RA:[14,9,10],RKt:[-23.4,38.2,6.5],LKp:[.7,.5,.2],RKp:[0,1,.3]},
-        D:{P:[-2,47,0],up:[-.25,.97,0],fw:[-.97,-.25,0],LW:[-34,36,12],RW:[-58,8,-24],LEp:[0,0,1],REp:[0,.3,-1],LA:[22,8,24],RA:[22,8,-24],LKt:[-22,8,31],RKt:[-22,8,-31],LKp:[-.89,-.36,.29],RKp:[-.89,-.36,-.29]}},
+        D:{P:[-2,47,0],up:[-.25,.97,0],fw:[-.97,-.25,0],cu:[-.76,.65,0],hd:[-.2,-.2,0],LW:[-34,36,12],RW:[-58,8,-24],LEp:[0,0,1],REp:[0,.3,-1],LA:[22,8,24],RA:[22,8,-24],LKt:[-22,8,31],RKt:[-22,8,-31],LKp:[-.89,-.36,.29],RKp:[-.89,-.36,-.29]}},
    {t:1,A:{P:[8,22,-18],up:[-.95,0,.3],hd:[0,0,0],fw:[.2,.75,.62],LW:[-14.5,49,16.9],RW:[-38,24,16],LEt:[-32.6,48.8,8.1],LEp:[0,.4,-1],REp:[.3,-.6,.6],REt:[-25.1,30.7,18.2],LA:[26,24,32],RA:[14,9,14],RKt:[-23.4,38.2,6.5],LKp:[1,.4,.4],RKp:[0,1,.3]},
-        D:{P:[-2,47,0],up:[-.25,.97,0],fw:[-.97,-.25,0],LW:[-34,36,12],RW:[-58,8,-24],LEp:[0,0,1],REp:[0,.3,-1],LA:[22,8,24],RA:[22,8,-24],LKt:[-22,8,31],RKt:[-22,8,-31],LKp:[-.89,-.36,.29],RKp:[-.89,-.36,-.29]}}],
+        D:{P:[-2,47,0],up:[-.25,.97,0],fw:[-.97,-.25,0],cu:[-.76,.65,0],hd:[-.2,-.2,0],LW:[-34,36,12],RW:[-58,8,-24],LEp:[0,0,1],REp:[0,.3,-1],LA:[22,8,24],RA:[22,8,-24],LKt:[-22,8,31],RKt:[-22,8,-31],LKp:[-.89,-.36,.29],RKp:[-.89,-.36,-.29]}}],
   forces:[
    {lab:"Elbow frame",col:"#d3263a",from:.22,to:.85,at:S=>S.D.Lk,dir:[0,0,1],len:24,off:9},
    {lab:"Hip frame",col:"#0f8b8d",from:.3,to:.85,at:S=>S.A.Lw,dir:[.3,-.3,-.9],len:24,off:8},
@@ -361,19 +371,19 @@ const ANIM={
   physics:["<b>Move your hips, not him.</b> The frames, your elbow on his knee and your hand on the hip of the same leg, don’t push him. They hold him in place while your hips move away. A frame is bone structure; pushing is muscle and runs out in seconds.","<b>Why on your side.</b> Flat on your back, your knee can only go up into his weight. On your side it slides along the mat into the gap.","<b>Elbow and knee together.</b> Once they touch there is no space left for his knee to slide back in. That connection is the goal of the escape, and its name.","<b>When to use it.</b> When he sits low and heavy on your hips and the upa won’t work. The two escapes chain: if he widens his base to stop one, he opens the other.","<b>Your knee.</b> The bottom knee slides along the mat without twisting under load: low risk for an operated meniscus."]},
  frames_lat:{title:"Side control escape",target:[-10,22,20],cam:[-.9,.9],xray:true,floor:[-110,130,-120,130],
   keys:[
-   {t:0,A:{P:[0,13,0],up:[-1,0,0],hd:[0,0,0],fw:[0,1,.15],LW:[-40,32,-6],RW:[-38,32,8],LEp:[.5,-.4,-1],REp:[.5,-.4,1],LA:[32,7,-12],RA:[32,7,12],LKp:[0,1,0],RKp:[0,1,0]},
+   {t:0,A:{P:[0,13,0],up:[-1,0,0],hd:[0,0,0],fw:[0,.85,.53],LW:[-40,32,-6],RW:[-38,32,8],LEp:[.5,-.4,-1],REp:[.5,-.4,1],LA:[30,7,-6],RA:[34,7,10],LKp:[0,.75,.65],RKp:[0,.75,.65]},
         D:{P:[-16,32,32],up:[-.19,.155,-.97],hd:[0,0,0],fw:[0,-1,0],LW:[-62,8,-8],RW:[40,8,-34],LEp:[-.3,.6,.3],REp:[.3,.6,.3],LA:[-34,8,112],RA:[-4,8,112],LKt:[-34,8,72],RKt:[-4,8,72],LKp:[0,-1,0],RKp:[0,-1,0]}},
-   {t:.25,A:{P:[0,13,0],up:[-1,0,0],hd:[0,0,0],fw:[0,1,.2],LW:[-30,32,-22],RW:[-7,30,22],LEp:[.3,-.6,-1],REp:[.3,-.5,1],LA:[32,7,-12],RA:[32,7,12],LKp:[0,1,0],RKp:[0,1,0]},
+   {t:.25,A:{P:[0,13,0],up:[-1,0,0],hd:[0,0,0],fw:[0,.85,.53],LW:[-30,32,-22],RW:[-7,30,22],LEp:[.3,-.6,-1],REp:[.3,-.5,1],LA:[30,7,-6],RA:[34,7,10],LKp:[0,.75,.65],RKp:[0,.75,.65]},
         D:{P:[-16,32,32],up:[-.19,.155,-.97],hd:[0,0,0],fw:[0,-1,0],LW:[-62,8,-8],RW:[40,8,-34],LEp:[-.3,.6,.3],REp:[.3,.6,.3],LA:[-34,8,112],RA:[-4,8,112],LKt:[-34,8,72],RKt:[-4,8,72],LKp:[0,-1,0],RKp:[0,-1,0]}},
    {t:.45,A:{P:[0,35,2],up:[-.85,-.53,0],hd:[0,.55,0],fw:[-.5,.8,.2],LW:[-29,47,-20],RW:[-7,34,22],LEp:[.3,-.6,-1],REp:[.3,-.5,1],LA:[32,7,-12],RA:[32,7,12],LKp:[0,1,0],RKp:[0,1,0]},
         D:{P:[-16,46,32],up:[-.19,.2,-.96],hd:[0,0,0],fw:[0,-1,0],LW:[-62,8,-8],RW:[40,8,-34],LEp:[-.3,.6,.3],REp:[.3,.6,.3],LA:[-34,8,112],RA:[-4,8,112],LKt:[-34,8,72],RKt:[-4,8,72],LKp:[0,-1,0],RKp:[0,-1,0]}},
    {t:.65,A:{P:[6,18,-18],up:[-.95,0,.3],hd:[0,0,0],fw:[.29,.45,.84],LW:[-30,44,-22],RW:[-7,42,22],LEp:[.3,-.8,-.6],REp:[.3,-.5,1],LA:[32,7,-12],RA:[32,7,12],LKp:[.1,1,.3],RKp:[.3,.2,1]},
         D:{P:[-20,44,32],up:[-.19,.155,-.97],hd:[0,0,0],fw:[0,-1,0],LW:[-62,8,-8],RW:[40,8,-34],LEp:[-.3,.6,.3],REp:[.3,.6,.3],LA:[-34,8,112],RA:[-4,8,112],LKt:[-34,8,72],RKt:[-4,8,72],LKp:[0,-1,0],RKp:[0,-1,0]}},
-   {t:.85,A:{P:[6,18,-18],up:[-.95,0,.3],hd:[0,0,0],fw:[.29,.45,.84],LW:[-30,44,-22],RW:[-7,42,22],LEp:[.3,-.8,-.6],REp:[.3,-.5,1],LA:[32,7,-12],RA:[24,32,28],RKt:[-6,30,12],LKp:[.1,1,.3],RKp:[.3,.2,1]},
+   {t:.85,stop:1,A:{P:[6,18,-18],up:[-.95,0,.3],hd:[0,0,0],fw:[.29,.45,.84],LW:[-30,44,-22],RW:[-7,42,22],LEp:[.3,-.8,-.6],REp:[.3,-.5,1],LA:[32,7,-12],RA:[24,32,28],RKt:[-6,30,12],LKp:[.1,1,.3],RKp:[.3,.2,1]},
         D:{P:[-20,44,32],up:[-.19,.155,-.97],hd:[0,0,0],fw:[0,-1,0],LW:[-62,8,-8],RW:[40,8,-34],LEp:[-.3,.6,.3],REp:[.3,.6,.3],LA:[-34,8,112],RA:[-4,8,112],LKt:[-34,8,72],RKt:[-4,8,72],LKp:[0,-1,0],RKp:[0,-1,0]}},
-   {t:.93,A:{P:[8,15,-14],up:[-.98,0,.2],hd:[0,0,0],fw:[0,.8,.6],LW:[-39,34,-20],RW:[-12,32,20],LEp:[0,-.5,-1],REp:[.3,-.5,1],LA:[4,62,14],RA:[0,34,38],RKt:[-6,40,8],LKp:[0,1,-.2],RKp:[.3,1,.3]},
+   {t:.93,stop:1,A:{P:[8,15,-14],up:[-.98,0,.2],hd:[0,0,0],fw:[0,.8,.6],LW:[-44,30,-28],RW:[-12,32,20],LEp:[0,-.5,-1],REp:[.3,-.5,1],LA:[4,62,14],RA:[0,34,38],RKt:[-6,40,8],LKp:[0,1,-.2],RKp:[.3,1,.3]},
         D:{P:[-12,34,30],up:[-.45,.15,-.88],hd:[0,0,0],fw:[0,-1,.1],LW:[-62,8,-14],RW:[24,8,-44],LEp:[-.3,.6,.3],REp:[.3,.6,.3],LA:[-30,8,110],RA:[2,8,108],LKt:[-32,8,70],RKt:[0,8,70],LKp:[0,-1,0],RKp:[0,-1,0]}},
-   {t:1,A:{P:[8,15,-14],up:[-.98,0,.2],hd:[0,0,0],fw:[0,.8,.6],LW:[-39,34,-20],RW:[-12,32,20],LEp:[0,-.5,-1],REp:[.3,-.5,1],LA:[-8,50,44],RA:[0,34,38],RKt:[-6,40,8],LKp:[0,1,.3],RKp:[.3,1,.3]},
+   {t:1,A:{P:[8,15,-14],up:[-.98,0,.2],hd:[0,0,0],fw:[0,.8,.6],LW:[-44,30,-28],RW:[-12,32,20],LEp:[0,-.5,-1],REp:[.3,-.5,1],LA:[-8,50,44],RA:[0,34,38],RKt:[-6,40,8],LKp:[0,1,.3],RKp:[.3,1,.3]},
         D:{P:[-12,34,30],up:[-.45,.15,-.88],hd:[0,0,0],fw:[0,-1,.1],LW:[-62,8,-14],RW:[24,8,-44],LEp:[-.3,.6,.3],REp:[.3,.6,.3],LA:[-30,8,110],RA:[2,8,108],LKt:[-32,8,70],RKt:[0,8,70],LKp:[0,-1,0],RKp:[0,-1,0]}}],
   pins:[["A","La",0,.9,1],["A","Ra",0,.7,1]],
   forces:[
@@ -420,12 +430,12 @@ const ANIM={
   keys:[
    {t:0,A:{P:[36,13,0],up:[-.2,.98,0],fw:[.98,.2,0],LA:[122,6,-16],RA:[122,6,16],LKp:[0,1,0],RKp:[0,1,0],LW:[38,57,-8],RW:[32,62,2],LEp:[0,-1,-.3],REp:[0,-1,.3]},
         D:{P:[8,13,0],up:[-.25,.97,0],fw:[.97,.25,0],LKt:[32,34,-30],RKt:[32,34,30],LA:[62,24,-5],RA:[62,24,5],LKp:[0,1,-1],RKp:[0,1,1],RW:[42,52,-14],REp:[0,1,0],LW:[38,48,-16],LEp:[0,-1,-.5]}},
-   {t:.25,A:{P:[32,14,6],up:[-.7,.25,.67],fw:[.2,.95,.2],hd:[.08,.38,.08],LA:[86,6,-10],RA:[88,6,22],LKp:[0,1,0],RKp:[0,1,0],LW:[14,36,22],RW:[8,40,28],LEp:[-.5,-.3,-.7],REp:[.5,-.3,.7]},
-        D:{P:[8,13,0],up:[-.5,.86,0],fw:[.86,.5,0],LKt:[32,32,-28],RKt:[30,30,26],LA:[58,22,-6],RA:[56,22,8],LKp:[0,1,-1],RKp:[0,1,1],RW:[8,34,30],REp:[0,1,.5],LW:[18,30,10],LEp:[0,-1,-.5]}},
-   {t:.5,A:{P:[30,13,8],up:[-.8,.1,.6],fw:[.1,.99,.05],hd:[.06,.3,.03],LA:[86,6,-4],RA:[84,6,30],LKp:[0,1,0],RKp:[0,1,0],LW:[8,30,24],RW:[2,34,30],LEp:[-.5,-.3,-.7],REp:[.5,-.3,.7]},
-        D:{P:[8,13,0],up:[-.75,.66,0],fw:[.66,.75,0],LKt:[34,30,-26],RKt:[32,18,22],LA:[60,20,-8],RA:[58,8,20],LKp:[0,1,-1],RKp:[0,1,1],RW:[0,26,30],REp:[0,1,.5],LW:[14,28,8],LEp:[0,-1,-.5]}},
-   {t:.65,A:{P:[30,16,6],up:[-.85,.2,.48],fw:[-.45,0,-.8],hd:[0,0,0],LA:[76,6,0],RA:[78,10,26],LKp:[-.45,0,-.8],RKp:[-.45,0,-.8],LW:[-8,46,4],RW:[16,32,-8],LEp:[0,-1,0],REp:[0,1,0]},
-        D:{P:[8,13,0],up:[-.9,.42,0],fw:[.42,.9,0],LKt:[34,30,-24],RKt:[34,26,22],LA:[56,24,-4],RA:[56,20,10],LKp:[0,1,-1],RKp:[0,1,1],RW:[-2,34,20],REp:[0,1,.5],LW:[8,34,-6],LEp:[0,-1,-.5]}},
+   {t:.25,A:{P:[28,13,14],up:[-.75,.45,.48],fw:[.45,.75,0],hd:[.08,.3,.05],LA:[70,6,-6],RA:[72,6,24],LKp:[0,1,0],RKp:[0,1,0],LW:[10,46,24],RW:[12,46,34],LEp:[.45,.75,-.2],REp:[.5,-.3,.7]},
+        D:{P:[8,13,0],up:[-.7,.71,0],fw:[.71,.7,0],LKt:[32,32,-28],RKt:[30,30,26],LA:[58,22,-6],RA:[56,22,8],LKp:[0,1,-1],RKp:[0,1,1],RW:[6,36,32],REp:[0,1,.5],LW:[18,30,10],LEp:[0,-1,-.5]}},
+   {t:.5,A:{P:[14,13,22],up:[-.98,.12,.12],fw:[.12,.99,0],hd:[.15,.25,0],LA:[52,6,10],RA:[54,6,38],LKp:[0,1,0],RKp:[0,1,0],LW:[-20,30,24],RW:[-16,32,32],LEp:[.6,0,-.5],REp:[.6,0,.5]},
+        D:{P:[8,13,0],up:[-.97,.24,0],fw:[.24,.97,0],LKt:[34,30,-24],RKt:[30,46,-6],LA:[56,24,-4],RA:[56,20,10],LKp:[0,1,-1],RKp:[0,1,1],RW:[-20,30,34],REp:[0,1,.5],LW:[0,32,14],LEp:[0,-1,-.5]}},
+   {t:.65,A:{P:[18,16,22],up:[-.95,.2,.24],fw:[-.24,0,-.95],hd:[0,0,0],LA:[52,6,14],RA:[54,10,30],LKp:[-.2,.2,-1],RKp:[-.2,.2,-1],LW:[-6,30,6],RW:[10,40,4],LEp:[0,-1,0],REp:[0,1,0]},
+        D:{P:[8,13,0],up:[-1,.08,0],fw:[.08,1,0],LKt:[34,30,-24],RKt:[30,46,-6],LA:[56,24,-4],RA:[56,20,10],LKp:[0,1,-1],RKp:[0,1,1],RW:[-14,30,26],REp:[0,1,.5],LW:[4,34,-6],LEp:[0,-1,-.5]}},
    {t:.82,A:{P:[40,42,4],up:[-.78,.6,-.1],fw:[-.6,-.78,0],hd:[0,0,0],LKt:[40,8,14],RKt:[40,8,-6],LA:[84,8,14],RA:[84,8,-6],LW:[6,30,10],RW:[-4,30,-6],LEp:[0,-.2,1],REp:[0,-1,-.3]},
         D:{P:[8,13,0],up:[-1,.05,0],fw:[.05,1,0],LKt:[36,38,-27],RKt:[36,38,27],LA:[62,50,-4],RA:[62,50,4],LKp:[0,1,-1],RKp:[0,1,1],RW:[-9,34,-2],REp:[0,-.3,1],LW:[-17,33,-12],LEp:[0,-.3,-1]}},
    {t:1,A:{P:[42,54,0],up:[-.75,.66,0],hd:[0,0,0],fw:[-.66,-.75,0],LW:[12,30,14],RW:[-10,31,-6],LEp:[0,-.2,1],REp:[0,-1,-.3],LKt:[37.4,8.2,10],LA:[83.4,8.2,10],RKt:[37.4,8.2,-10],RA:[83.4,8.2,-10]},
@@ -436,17 +446,78 @@ const ANIM={
    {lab:"Turn in",col:"#0f8b8d",from:.55,to:.82,at:S=>S.A.chest,dir:[0,0,-1],len:28,off:12}],
   steps:[
    [0,"1 · Neck first","Chin down and both hands on his choking arm, the one over your shoulder. Nothing else until your neck is safe."],
-   [.25,"2 · Fall to the choking-arm side","Slide your hips down and drop your shoulders to the mat on the side of his choking arm, beside his hip. His arm gets stuck behind your head."],
-   [.5,"3 · Back to the mat, clear the hook","Shoulders on the mat, push his bottom hook off your thigh and get your hips flat on the mat."],
+   [.25,"2 · Fall to the choking-arm side","Slide your hips forward and let your weight fall back toward his choking arm. Your fall is what takes him flat onto his back: don’t try to sit up."],
+   [.5,"3 · Shoulders on the mat beside his head","Your shoulders land next to his, his arm trapped under your neck. Knees up, feet planted: push his hook off your thigh and get your hips flat on the mat."],
    [.65,"4 · Turn in","Turn toward him onto your side, chest to chest. Never turn away from him: that gives your back again."],
    [.82,"5 · Up on your knees","Come up on your knees between his legs, hands on his chest or belly."],
    [1,"6 · Posture","You’re on top in his closed guard. Straight back, elbows in."]],
   readout:(S,t)=>[t<.22?"Back on his chest: neck exposed":t<.6?"Shoulders on the mat":"Facing him",t<.22],
   note:"Shown escaping to the side of his right arm, the one over your shoulder.",
-  physics:["His choke needs your back glued to his chest. With your shoulders on the mat, his arm is pinned under your own head and loses its angle.","Turning toward him keeps your back away from him; turning away would give it back."]},
+  physics:["His choke needs your back glued to his chest. With your shoulders on the mat, his arm is pinned under your own head and loses its angle.","Use gravity: falling back with your whole weight flattens him far more easily than pushing with your arms.","Turning toward him keeps your back away from him; turning away would give it back."]},
+ kb_run:{title:"Running survival posture",target:[0,26,0],cam:[2.4,.5],dist:320,book:"5-4",
+  keys:[
+   {t:0,A:{P:[0,13,0],up:[-1,0,0],fw:[0,1,0],LA:[40,6,-18],RA:[40,6,18],LKp:[0,1,0],RKp:[0,1,0],RW:[-4,42,10],REp:[0,-1,1],LW:[-2,44,-2],LEp:[0,-1,-1]},
+        D:{P:[0,64,30],up:[-.45,.8,-.4],fw:[-.55,-.35,-.75],RKt:[-6,34,2],RA:[30,6,40],RKp:[0,1,0],LA:[-30,6,70],LKp:[-.5,.5,.5],RW:[-30,40,8],REp:[0,1,1],LW:[8,30,16],LEp:[1,1,0]}},
+   {t:.25,A:{P:[0,16,-4],up:[-1,0,0],fw:[0,.7,-.71],LA:[40,6,-20],RA:[38,8,14],LKp:[0,1,0],RKp:[0,1,0],RW:[-36,32,4],REp:[.6,-.2,.8],LW:[-24,24,-12],LEp:[.6,-.6,-.5]},
+        D:{P:[0,63,30],up:[-.45,.8,-.4],fw:[-.55,-.35,-.75],RKt:[-6,32,4],RA:[30,6,40],RKp:[0,1,0],LA:[-30,6,70],LKp:[-.5,.5,.5],RW:[-34,40,6],REp:[0,1,1],LW:[8,30,16],LEp:[1,1,0]}},
+   {t:.5,A:{P:[2,13,-8],up:[-.97,.24,0],fw:[.025,.1,-.99],LKt:[22,8,-26],LA:[48,7,-8],RA:[40,8,4],RKp:[0,.4,-.9],RW:[-38,28,-6],REt:[-16,30,-8],LW:[-30,12,-16],LEp:[.4,-1,-.2]},
+        D:{P:[0,60,32],up:[-.45,.8,-.4],fw:[-.55,-.35,-.75],RKt:[2,34,16],RA:[30,6,40],RKp:[0,1,0],LA:[-30,6,70],LKp:[-.5,.5,.5],RW:[-38,36,4],REp:[0,1,1],LW:[10,32,18],LEp:[1,1,0]}},
+   {t:.75,A:{P:[2,13,-8],up:[-.97,.24,0],fw:[.025,.1,-.99],LKt:[22,8,-26],LA:[48,7,-8],RA:[22,10,-34],RKt:[0,22,-24],RKp:[0,.3,-1],RW:[-38,28,-8],REt:[-18,28,-16],LW:[-30,12,-16],LEp:[.4,-1,-.2]},
+        D:{P:[0,60,32],up:[-.45,.8,-.4],fw:[-.55,-.35,-.75],RKt:[2,34,16],RA:[30,6,40],RKp:[0,1,0],LA:[-30,6,70],LKp:[-.5,.5,.5],RW:[-38,36,4],REp:[0,1,1],LW:[10,32,18],LEp:[1,1,0]}},
+   {t:1,A:{P:[2,13,-8],up:[-.97,.24,0],fw:[.025,.1,-.99],cu:[-.95,.2,-.24],LKt:[22,8,-26],LA:[48,7,-8],RA:[16,10,-36],RKt:[-14,30,-18],RKp:[0,.3,-1],RW:[-38,26,-10],REt:[-26,30,-16],LW:[-30,12,-16],LEp:[.4,-1,-.2]},
+        D:{P:[0,60,32],up:[-.45,.8,-.4],fw:[-.55,-.35,-.75],RKt:[2,34,16],RA:[30,6,40],RKp:[0,1,0],LA:[-30,6,70],LKp:[-.5,.5,.5],RW:[-38,36,4],REp:[0,1,1],LW:[10,32,18],LEp:[1,1,0]}}],
+  forces:[
+   {lab:"Roll away",col:"#e09a00",from:.1,to:.45,at:S=>S.A.chest,dir:[0,0,-1],len:26,off:12},
+   {lab:"Elbow blocks his knee",col:"#d3263a",from:.4,to:.7,at:S=>S.A.Re,dir:[1,0,0],len:20,off:8},
+   {lab:"Scissor the top leg",col:"#0f8b8d",from:.6,to:.95,at:S=>S.A.Rk,dir:[-.6,0,-.8],len:24,off:9}],
+  steps:[
+   [0,"1 · Tight defense","His knee is on your belly. Outside arm tucked, inside hand high by your neck, elbow hidden."],
+   [.25,"2 · Bridge and roll away","A small bridge, then roll away from him onto your far side. Don’t fight to turn into him."],
+   [.5,"3 · Elbow over his knee","Your top elbow comes over, then under his knee to block it, and stays closed."],
+   [.75,"4 · Scissor the top leg","Your top leg passes over the bottom one and keeps going toward your head; the bottom leg stays as your base."],
+   [1,"5 · Seal it","Top forearm sealed to your top thigh, top hand at your neck, bottom elbow tucked. He thinks he can take your back, but there is no gap."]],
+  readout:(S,t)=>[t<.2?"Knee on your belly":t<.6?"Rolling away":"On your side, sealed",t<.2],
+  note:"Shown rolling to your left, away from him.",
+  physics:["On your side you carry his weight on your hip and ribs instead of your diaphragm.","With forearm, thigh and hand sealed, there is no gap for his hooks or his arm under your armpit."]},
+ mt_surv:{title:"Mount survival posture",target:[-14,26,0],cam:[2.4,.45],book:"3-2",
+  keys:[
+   {t:0,A:{P:[0,13,0],up:[-1,0,0],fw:[0,1,0],LW:[-46,30,-8],RW:[-46,30,8],LEp:[.5,-.3,-1],REp:[.5,-.3,1],LA:[60,7,-14],RA:[60,7,14],LKp:[0,1,0],RKp:[0,1,0]},
+        D:{P:[-12,38,0],up:[-.25,.97,0],fw:[-.97,-.25,0],LW:[-30,30,10],RW:[-30,30,-10],LEp:[0,0,1],REp:[0,0,-1],LA:[10,8,25],RA:[10,8,-25],LKt:[-34,8,37],RKt:[-34,8,-37],LKp:[-.89,-.36,.29],RKp:[-.89,-.36,-.29]}},
+   {t:.35,A:{P:[2,20,5],up:[-1,0,0],fw:[0,.8,-.6],LW:[-30,30,-12],RW:[-26,34,-4],LEp:[.5,-.5,-.8],REp:[.6,-.2,.8],LA:[58,7,-12],RA:[52,7,18],LKp:[0,1,0],RKp:[0,1,0]},
+        D:{P:[-12,40,0],up:[-.25,.97,0],fw:[-.97,-.25,0],LW:[-30,32,10],RW:[-32,30,-6],LEp:[0,0,1],REp:[0,0,-1],LA:[10,8,25],RA:[10,8,-25],LKt:[-34,8,37],RKt:[-34,8,-37],LKp:[-.89,-.36,.29],RKp:[-.89,-.36,-.29]}},
+   {t:1,A:{P:[2,13,6],up:[-.97,.24,0],fw:[.037,.15,-.99],LW:[-16,36,-20],RW:[-12,40,-20],LEt:[-24,10,-18],REt:[-26,26,-8],LA:[70,7,0],RA:[48,7,18],LKp:[0,0,-1],RKp:[0,1,-.3]},
+        D:{P:[-12,42,0],up:[-.25,.97,0],fw:[-.97,-.25,0],LW:[-40,8,30],RW:[-44,26,4],LEp:[0,0,1],REp:[0,0,-1],LA:[10,8,25],RA:[10,8,-25],LKt:[-34,8,37],RKt:[-34,8,-37],LKp:[-.89,-.36,.29],RKp:[-.89,-.36,-.29]}}],
+  forces:[
+   {lab:"Hips up, shrimp",col:"#e09a00",from:.05,to:.4,at:S=>S.A.P,dir:[0,.5,.85],len:24,off:12},
+   {lab:"Forearm on his hip",col:"#d3263a",from:.45,to:1,at:S=>S.A.Rw,dir:[0,.3,-1],len:20,off:8}],
+  steps:[
+   [0,"1 · Flat: he picks the side","Flat on your back he can attack either side. Get out of here straight away."],
+   [.35,"2 · Hips up, small shrimp","Push off one foot, lift your hips and shrimp slightly so you face to one side."],
+   [1,"3 · On your side, block his hip","That side drops fully to the mat. Top forearm braced on his hip, other hand stacked on it, bottom elbow tight in front of his knee, bottom leg flat."]],
+  readout:(S,t)=>[t<.3?"Flat: both sides open":"On your side, hip blocked",t<.3],
+  note:"Shown on your left side, blocking his right hip.",
+  physics:["Your forearm keeps his hips high on yours, so he can’t settle his weight or climb to high mount.","On your side only one collar is exposed, and the choke rule tells you which way to turn."]},
+ tt_surv:{title:"All-fours survival shell",target:[4,34,14],cam:[-.7,.45],dist:320,book:"2-2",
+  keys:[
+   {t:0,A:{P:[-24,42,0],up:[.91,-.42,0],fw:[-.42,-.91,0],cu:[.9,-.1,0],hd:[.2,-.8,0],LKt:[2,8,-13],RKt:[2,8,13],LA:[-42,6,-11],RA:[-42,6,11],LEp:[-1,-.7,.1],REp:[-1,-.7,-.1],LW:[32,10,-6],RW:[32,10,6]},
+        D:{P:[-2,48,44],up:[.1,.65,-.75],fw:[0,-.75,-.65],LKt:[-14,8,48],RKt:[10,8,48],LA:[-14,6,94],RA:[10,6,94],LKp:[0,0,-1],RKp:[0,0,-1],LW:[-6,72,-2],LEp:[0,1,1],RW:[30,48,-18],REp:[1,1,0]}},
+   {t:.4,A:{P:[-24,42,0],up:[.91,-.42,0],fw:[-.42,-.91,0],cu:[.9,-.1,0],hd:[.2,-.8,0],LKt:[2,8,-13],RKt:[2,8,13],LA:[-42,6,-11],RA:[-42,6,11],LEp:[-1,-.7,.1],REp:[-1,-.7,-.1],LW:[40,7,-18],RW:[30,10,4]},
+        D:{P:[-2,48,44],up:[.1,.65,-.75],fw:[0,-.75,-.65],LKt:[-14,8,48],RKt:[10,8,48],LA:[-14,6,94],RA:[10,6,94],LKp:[0,0,-1],RKp:[0,0,-1],LW:[-6,72,-2],LEp:[0,1,1],RW:[30,48,-18],REp:[1,1,0]}},
+   {t:1,A:{P:[-22,40,0],up:[.88,-.48,0],fw:[-.48,-.88,0],cu:[.88,-.3,0],hd:[.3,-1,0],LKt:[2,8,-13],RKt:[2,8,13],LA:[-42,6,-11],RA:[-42,6,11],LEp:[-1,-.7,.1],REp:[-1,-.7,-.1],LW:[26,12,-5],RW:[26,12,5]},
+        D:{P:[-2,46,43],up:[.13,.63,-.76],fw:[0,-.77,-.63],LKt:[-14,8,48],RKt:[10,8,48],LA:[-14,6,94],RA:[10,6,94],LKp:[0,0,-1],RKp:[0,0,-1],LW:[8,44,-14],LEp:[0,1,1],RW:[30,46,-18],REp:[1,1,0]}}],
+  forces:[
+   {lab:"Elbows inside the knees",col:"#d3263a",from:.1,to:.7,at:S=>S.A.Le,dir:[0,0,1],len:20,off:8},
+   {lab:"Forehead down",col:"#0f8b8d",from:.6,to:1,at:S=>S.A.H,dir:[0,-1,0],len:20,off:10}],
+  steps:[
+   [0,"1 · He’s on your back","You’re on all fours with him on top. React now, before his weight settles."],
+   [.4,"2 · One elbow at a time","Brace on one arm and slide the other elbow inside his knee, then slide the second elbow along the mat inside his other knee."],
+   [1,"3 · Shell closed","Hands at your collar, elbows glued to your inner thighs, forehead on the mat. His weight now falls forward onto your shell."]],
+  readout:(S,t)=>[t<.5?"Building the shell":"Shell closed: no underhooks, no choke angle",t<.5],
+  note:"Your face stays down until you commit to rolling out.",
+  physics:["With your elbows sealed to your thighs there is no room under your armpits for his underhooks.","Your weight collapses onto your forearms, so he cannot grab over your elbows either."]},
  tt_sitout:{title:"Sit out from turtle to guard",target:[4,32,20],cam:[1.2,.35],dist:300,
   keys:[
-   {t:0,A:{P:[0,54,0],up:[1,-.15,0],fw:[0,-1,0],hd:[0,-.7,0],LKt:[2,8,-11],RKt:[2,8,11],LA:[-42,6,-11],RA:[-42,6,11],LEt:[20,14,-14],REt:[20,14,14],LW:[40,22,-8],RW:[40,22,8]},
+   {t:0,A:{P:[-24,42,0],up:[.91,-.42,0],fw:[-.42,-.91,0],cu:[.9,-.1,0],hd:[.2,-.8,0],LKt:[2,8,-13],RKt:[2,8,13],LA:[-42,6,-11],RA:[-42,6,11],LEp:[-1,-.7,.1],REp:[-1,-.7,-.1],LW:[32,10,-6],RW:[32,10,6]},
         D:{P:[-2,48,44],up:[.1,.65,-.75],fw:[0,-.75,-.65],LKt:[-14,8,48],RKt:[10,8,48],LA:[-14,6,94],RA:[10,6,94],LKp:[0,0,-1],RKp:[0,0,-1],LW:[-6,72,-2],LEp:[0,1,1],RW:[30,48,-18],REp:[1,1,0]}},
    {t:.35,A:{P:[6,22,-4],up:[.55,.75,-.35],fw:[-.1,.35,.93],hd:[0,0,0],LKt:[16,8,14],LA:[-14,6,4],RKt:[-2,40,26],RA:[-4,6,28],LKp:[.6,0,.8],RKp:[0,1,0],LW:[20,8,-32],LEp:[.3,0,-1],RW:[-4,44,30],REp:[-1,-.3,0]},
         D:{P:[-2,52,44],up:[.05,.9,-.43],fw:[0,-.43,-.9],LKt:[-14,8,48],RKt:[10,8,48],LA:[-14,6,94],RA:[10,6,94],LKp:[0,0,-1],RKp:[0,0,-1],LW:[4,48,16],LEp:[-1,0,0],RW:[10,58,-2],REp:[1,1,0]}},
@@ -493,7 +564,7 @@ const ANIM={
   physics:["Bent-arm frames are a structure: your bones hold his weight, not your muscles.","You move your hips, not him: the frames keep his knee in place while your body slides away from it."]},
  sc_turtle:{title:"Side control: turn to your knees",target:[-6,30,16],cam:[2.6,.45],dist:310,
   keys:[
-   {t:0,A:{P:[0,13,0],up:[-1,0,0],hd:[0,0,0],fw:[0,1,.15],LW:[-40,32,-6],RW:[-38,32,8],LEp:[.5,-.4,-1],REp:[.5,-.4,1],LA:[32,7,-12],RA:[32,7,12],LKp:[0,1,0],RKp:[0,1,0]},
+   {t:0,A:{P:[0,13,0],up:[-1,0,0],hd:[0,0,0],fw:[0,.85,.53],LW:[-40,32,-6],RW:[-38,32,8],LEp:[.5,-.4,-1],REp:[.5,-.4,1],LA:[30,7,-6],RA:[34,7,10],LKp:[0,.75,.65],RKp:[0,.75,.65]},
         D:{P:[-16,32,32],up:[-.19,.155,-.97],hd:[0,0,0],fw:[0,-1,0],LW:[-62,8,-8],RW:[40,8,-34],LEp:[-.3,.6,.3],REp:[.3,.6,.3],LA:[-34,8,112],RA:[-4,8,112],LKt:[-34,8,72],RKt:[-4,8,72],LKp:[0,-1,0],RKp:[0,-1,0]}},
    {t:.25,A:{P:[0,28,0],up:[-.94,-.33,0],hd:[0,.2,0],fw:[-.33,.94,.15],LW:[-40,40,-6],RW:[-36,40,10],LEp:[.5,-.4,-1],REp:[.5,-.4,1],LA:[32,7,-12],RA:[32,7,12],LKp:[0,1,0],RKp:[0,1,0]},
         D:{P:[-16,42,32],up:[-.19,.2,-.96],hd:[0,0,0],fw:[0,-1,0],LW:[-62,8,-8],RW:[40,8,-34],LEp:[-.3,.6,.3],REp:[.3,.6,.3],LA:[-34,8,112],RA:[-4,8,112],LKt:[-34,8,72],RKt:[-4,8,72],LKp:[0,-1,0],RKp:[0,-1,0]}},
@@ -501,7 +572,7 @@ const ANIM={
         D:{P:[-14,38,36],up:[-.19,.3,-.93],hd:[0,0,0],fw:[0,-1,-.3],LW:[-50,20,-4],RW:[30,20,-10],LEp:[-.3,.6,.3],REp:[.3,.6,.3],LA:[-34,8,112],RA:[-4,8,112],LKt:[-34,8,72],RKt:[-4,8,72],LKp:[0,-1,0],RKp:[0,-1,0]}},
    {t:.75,A:{P:[0,40,0],up:[-1,-.1,0],hd:[0,-.4,0],fw:[0,-.6,.8],LKt:[-2,8,18],RKt:[-2,8,-12],LA:[40,6,18],RA:[40,6,-12],LKp:[0,-1,0],RKp:[0,-1,0],LW:[-34,12,14],LEp:[0,1,0],RW:[-38,12,-18],REp:[0,1,-.5]},
         D:{P:[-2,46,40],up:[-.15,.55,-.82],hd:[0,0,0],fw:[0,-.82,-.57],LKt:[-14,8,52],RKt:[12,8,52],LA:[-14,6,96],RA:[12,6,96],LKp:[0,0,-1],RKp:[0,0,-1],LW:[-24,50,0],LEp:[-1,1,0],RW:[8,64,4],REp:[0,1,1]}},
-   {t:1,A:{P:[0,54,0],up:[-1,-.15,0],fw:[0,-1,0],hd:[0,-.7,0],LKt:[-2,8,11],RKt:[-2,8,-11],LA:[42,6,11],RA:[42,6,-11],LEt:[-20,14,14],REt:[-20,14,-14],LW:[-40,22,8],RW:[-40,22,-8]},
+   {t:1,A:{P:[24,42,0],up:[-.91,-.42,0],fw:[.42,-.91,0],cu:[-.9,-.1,0],hd:[-.2,-.8,0],LKt:[-2,8,13],RKt:[-2,8,-13],LA:[42,6,11],RA:[42,6,-11],LEp:[1,-.7,-.1],REp:[1,-.7,.1],LW:[-32,10,6],RW:[-32,10,-6]},
         D:{P:[2,48,44],up:[-.1,.65,-.75],hd:[0,0,0],fw:[0,-.75,-.65],LKt:[-10,8,48],RKt:[14,8,48],LA:[-10,6,94],RA:[14,6,94],LKp:[0,0,-1],RKp:[0,0,-1],LW:[-30,48,-18],LEp:[-1,1,0],RW:[6,72,2],REp:[0,1,1]}}],
   forces:[
    {lab:"Frames",col:"#d3263a",from:0,to:.45,at:S=>S.A.Rw,dir:[0,.3,1],len:22,off:8},
@@ -524,7 +595,7 @@ const ANIM={
         D:{P:[-6,48,0],up:[1,.1,0],fw:[0,-1,0],LKt:[-26,8,-28],RKt:[-26,8,28],LA:[-70,6,-26],RA:[-70,6,26],LW:[48,22,-12],LEp:[0,1,-1],RW:[42,28,10],REp:[0,1,1]}},
    {t:.65,A:{P:[0,40,0],up:[1,-.2,0],hd:[0,-.6,0],fw:[0,-1,0],LKt:[4,8,-13],RKt:[6,8,14],LA:[-40,6,-13],RA:[-38,6,14],LEt:[24,10,-16],REt:[24,10,16],LW:[42,18,-6],RW:[42,18,6]},
         D:{P:[-12,56,0],up:[.95,.3,0],fw:[.3,-.95,0],LKt:[-26,8,-26],RKt:[-26,8,26],LA:[-70,6,-26],RA:[-70,6,26],LKp:[1,0,0],RKp:[1,0,0],LW:[40,32,-14],LEp:[0,-1,-1],RW:[36,38,10],REp:[0,-1,1]}},
-   {t:1,A:{P:[0,54,0],up:[1,-.15,0],fw:[0,-1,0],hd:[0,-.7,0],LKt:[2,8,-11],RKt:[2,8,11],LA:[-42,6,-11],RA:[-42,6,11],LEt:[20,14,-14],REt:[20,14,14],LW:[40,22,-8],RW:[40,22,8]},
+   {t:1,A:{P:[-24,42,0],up:[.91,-.42,0],fw:[-.42,-.91,0],cu:[.9,-.1,0],hd:[.2,-.8,0],LKt:[2,8,-13],RKt:[2,8,13],LA:[-42,6,-11],RA:[-42,6,11],LEp:[-1,-.7,.1],REp:[-1,-.7,-.1],LW:[32,10,-6],RW:[32,10,6]},
         D:{P:[-22,62,0],up:[.8,.6,0],fw:[.6,-.8,0],LKt:[-26,8,-24],RKt:[-26,8,24],LA:[-70,6,-24],RA:[-70,6,24],LKp:[1,0,0],RKp:[1,0,0],LW:[30,40,-16],LEp:[0,-1,-1],RW:[30,46,12],REp:[0,-1,1]}}],
   forces:[
    {lab:"Hands guard the neck",col:"#d3263a",from:0,to:1,at:S=>S.A.Lw,dir:[0,1,0],len:18,off:7},
@@ -541,8 +612,12 @@ const ANIM={
   keys:[
    {t:0,A:{P:[0,13,0],up:[1,0,0],fw:[0,-1,0],LA:[-92,6,-14],RA:[-92,6,14],LKp:[0,-1,0],RKp:[0,-1,0],LEt:[34,6,-24],REt:[34,6,24],LW:[48,14,-6],RW:[48,14,6]},
         D:{P:[-6,40,0],up:[1,.05,0],fw:[0,-1,0],LKt:[-26,8,-28],RKt:[-26,8,28],LA:[-70,6,-26],RA:[-70,6,26],LW:[50,16,-12],LEp:[0,1,-1],RW:[44,24,10],REp:[0,1,1]}},
+   {t:0.125,A:{P:[0,13.38,-0.38],up:[1,0,0],fw:[0,-0.99,-0.15],LEt:[32.11,7.94,-23.18],REt:[33.62,4.05,19.13],LW:[48.75,13.95,-7.45],RW:[47.62,14.38,5.62],LA:[-90.87,6.38,-13.62],RA:[-91.62,6,13.25],LKp:[0,-0.99,-0.15],RKp:[0,-0.99,-0.15],hd:[0,0,0]},
+        D:{P:[-6,38.87,3.02],up:[1,0.05,0],fw:[0.05,-0.99,-0.15],LKt:[-26,9.18,-26.49],RKt:[-26.38,8,27.62],LW:[49.27,18.08,-12.4],RW:[44.01,22.38,9.27],LA:[-68.49,6.78,-24.81],RA:[-69.25,6,26.38],LEp:[0,0.96,-0.95],REp:[0,0.53,1.03],LKp:[0,-0.66,-0.67],RKp:[0,-0.66,-0.67],hd:[0,0,0]}},
    {t:.45,A:{P:[0,15,-2],up:[1,0,0],fw:[0,-.7,-.7],LA:[-86,8,-12],RA:[-90,6,10],LKp:[0,-.7,-.7],RKp:[0,-.7,-.7],LW:[52,14,-14],LEt:[24,14,-20],RW:[46,16,4],REt:[32,8,0]},
         D:{P:[-6,34,16],up:[1,.05,0],fw:[0,-.7,-.7],LKt:[-26,14,-20],RKt:[-28,8,26],LA:[-62,10,-20],RA:[-66,6,28],LKp:[0,-.7,-.7],RKp:[0,-.7,-.7],LW:[46,30,-10],LEp:[0,1,-1],RW:[44,16,6],REp:[0,-1,0]}},
+   {t:0.58,A:{P:[0,14.72,-2.56],up:[1,0,0],fw:[0,-0.62,-0.78],LEt:[24.85,16.96,-20.57],REt:[31.72,7.64,-1.97],LW:[51.15,15.71,-14.42],RW:[45.72,15.06,1.35],LA:[-85.15,9.23,-11.86],RA:[-88.87,4.42,6.56],LKp:[0,-0.62,-0.77],RKp:[0,-0.62,-0.77],hd:[0,0,0]},
+        D:{P:[-6.28,31.03,16.71],up:[1,0.04,0],fw:[0.03,-0.62,-0.78],LKt:[-26.75,17.61,-19.86],RKt:[-28.32,5.79,21.79],LW:[45.72,30,-10.85],RW:[44.61,12.7,2.48],LA:[-60.69,12.12,-20.72],RA:[-64.27,2.38,21.41],LEp:[0,1.06,-0.85],REp:[0,-0.96,-0.01],LKp:[0,-0.62,-0.77],RKp:[0,-0.62,-0.77],hd:[0,0,0]}},
    {t:1,A:{P:[0,13,-6],up:[1,0,0],fw:[0,0,-1],LA:[-80,16,-10],RA:[-82,6,-14],LKp:[0,0,-1],RKp:[0,0,-1],LW:[46,26,-14],LEt:[30,32,-14],RW:[44,18,-14],REt:[30,8,-14]},
         D:{P:[-8,13,21],up:[1,0,0],fw:[0,0,-1],LKt:[-30,32,0],LA:[-52,24,-14],RKt:[-30,6,6],RA:[-54,6,-12],LKp:[0,0,-1],RKp:[0,0,-1],LW:[44,30,-16],LEp:[0,1,0],RW:[48,8,-18],REp:[0,-1,0]}}],
   contacts:[["A","neck","D","Rfa"],["A","neck","D","Rhand"]],
@@ -578,7 +653,7 @@ const ANIM={
   physics:["Your head and shoulders stay under him; it’s your hips that travel around. Small steps are easier to make than big ones under pressure."]},
  tt_stand:{title:"Stand up from turtle",target:[0,60,24],cam:[-1.4,.3],dist:380,
   keys:[
-   {t:0,A:{P:[0,54,0],up:[1,-.15,0],fw:[0,-1,0],hd:[0,-.7,0],LKt:[2,8,-11],RKt:[2,8,11],LA:[-42,6,-11],RA:[-42,6,11],LEt:[20,14,-14],REt:[20,14,14],LW:[40,22,-8],RW:[40,22,8]},
+   {t:0,A:{P:[-24,42,0],up:[.91,-.42,0],fw:[-.42,-.91,0],cu:[.9,-.1,0],hd:[.2,-.8,0],LKt:[2,8,-13],RKt:[2,8,13],LA:[-42,6,-11],RA:[-42,6,11],LEp:[-1,-.7,.1],REp:[-1,-.7,-.1],LW:[32,10,-6],RW:[32,10,6]},
         D:{P:[-2,48,44],up:[.1,.65,-.75],fw:[0,-.75,-.65],LKt:[-14,8,48],RKt:[10,8,48],LA:[-14,6,94],RA:[10,6,94],LKp:[0,0,-1],RKp:[0,0,-1],LW:[-6,72,-2],LEp:[0,1,1],RW:[30,48,-18],REp:[1,1,0]}},
    {t:.3,A:{P:[-2,58,-4],up:[.95,.2,-.1],fw:[0,-1,0],hd:[0,-.5,0],LKt:[12,40,-26],LA:[14,6,-26],RKt:[2,8,11],RA:[-42,6,11],LKp:[1,0,0],RKp:[0,-1,0],LEt:[22,18,-16],REt:[24,24,18],LW:[40,26,-8],RW:[30,44,20]},
         D:{P:[-2,54,48],up:[.1,.85,-.5],fw:[0,-.5,-.85],LKt:[-14,8,48],RKt:[10,8,48],LA:[-14,6,94],RA:[10,6,94],LKp:[0,0,-1],RKp:[0,0,-1],LW:[-6,72,0],LEp:[0,1,1],RW:[22,56,6],REp:[1,1,0]}},
@@ -601,9 +676,9 @@ const ANIM={
  hg_recover:{title:"Half guard: knee shield, recover guard",target:[-30,28,0],cam:[-1.2,.75],dist:330,xray:true,
   keys:[
    {t:0,A:{P:[8,22,-18],up:[-.95,0,.3],hd:[0,0,0],fw:[.2,.75,.62],LW:[-14.5,49,16.9],RW:[-38,24,16],LEt:[-32.6,48.8,8.1],REt:[-25.1,30.7,18.2],LA:[26,24,32],RA:[14,9,14],RKt:[-23.4,38.2,6.5],LKp:[1,.4,.4],RKp:[0,1,.3]},
-        D:{P:[-2,47,0],up:[-.25,.97,0],fw:[-.97,-.25,0],LW:[-34,36,12],RW:[-58,8,-24],LEp:[0,0,1],REp:[0,.3,-1],LA:[22,8,24],RA:[22,8,-24],LKt:[-22,8,31],RKt:[-22,8,-31],LKp:[-.89,-.36,.29],RKp:[-.89,-.36,-.29]}},
+        D:{P:[-2,47,0],up:[-.25,.97,0],fw:[-.97,-.25,0],cu:[-.76,.65,0],hd:[-.2,-.2,0],LW:[-34,36,12],RW:[-58,8,-24],LEp:[0,0,1],REp:[0,.3,-1],LA:[22,8,24],RA:[22,8,-24],LKt:[-22,8,31],RKt:[-22,8,-31],LKp:[-.89,-.36,.29],RKp:[-.89,-.36,-.29]}},
    {t:.4,A:{P:[-22,17,-20],up:[-.97,0,.25],hd:[0,0,0],fw:[.2,.75,.62],LW:[-30,48,8],RW:[-44,24,12],LEt:[-40,40,0],REt:[-34,22,14],LA:[16,22,36],RA:[0,26,12],RKt:[-30,38,2],LKp:[1,.4,.4],RKp:[0,1,.3]},
-        D:{P:[-2,47,0],up:[-.25,.97,0],fw:[-.97,-.25,0],LW:[-34,36,12],RW:[-58,8,-24],LEp:[0,0,1],REp:[0,.3,-1],LA:[22,8,24],RA:[22,8,-24],LKt:[-22,8,31],RKt:[-22,8,-31],LKp:[-.89,-.36,.29],RKp:[-.89,-.36,-.29]}},
+        D:{P:[-2,47,0],up:[-.25,.97,0],fw:[-.97,-.25,0],cu:[-.76,.65,0],hd:[-.2,-.2,0],LW:[-34,36,12],RW:[-58,8,-24],LEp:[0,0,1],REp:[0,.3,-1],LA:[22,8,24],RA:[22,8,-24],LKt:[-22,8,31],RKt:[-22,8,-31],LKp:[-.89,-.36,.29],RKp:[-.89,-.36,-.29]}},
    {t:.68,A:{P:[-48,15,-12],up:[-.95,.15,.25],hd:[0,0,0],fw:[.15,.75,.65],LW:[-50,46,8],RW:[-60,30,4],LEt:[-70,42,-4],REt:[-70,22,8],LKt:[-28,48,28],LA:[-2,30,44],RKt:[-30,40,-2],RA:[-12,30,16],LKp:[0,1,.4],RKp:[0,1,.3]},
         D:{P:[-2,48,0],up:[-.35,.94,0],fw:[-.94,-.35,0],LW:[-36,46,14],RW:[-36,44,-12],LEp:[0,0,1],REp:[0,0,-1],LA:[24,8,22],RA:[24,8,-22],LKt:[-16,8,28],RKt:[-16,8,-28],LKp:[-.89,-.36,.29],RKp:[-.89,-.36,-.29]}},
    {t:1,A:{P:[-68,14,-6],up:[-.9,.35,.25],hd:[0,0,0],fw:[.25,.85,.47],LW:[-62,48,12],RW:[-62,44,-10],LEp:[0,.3,-1],REp:[0,-1,0],LKt:[-36,62,8],LA:[-10,58,16],RKt:[-30,46,-2],RA:[-14,30,18],LKp:[0,1,.3],RKp:[0,1,0]},
@@ -674,7 +749,225 @@ const ANIM={
    [1,"6 · Side control","Settle across his chest: side control."]],
   readout:(S,t)=>[t<.55?"Both standing":"He’s down",false],
   note:"Shown with de ashi barai (foot sweep), a throw with no load on your knees. The other throws are listed below.",
-  physics:["A foot about to take his weight is light and easy to move; once the weight lands it’s stuck to the mat."]}
+  physics:["A foot about to take his weight is light and easy to move; once the weight lands it’s stuck to the mat."]},
+ sg_kneecut:{title:"Knee cut pass",target:[24,36,-16],cam:[-1.0,.4],dist:330,
+  keys:[
+   {t:0,A:{P:[64,72,0],up:[-.5,.87,0],fw:[-.87,-.5,0],LA:[74,6,18],RA:[74,6,-18],LKp:[-1,0,0],RKp:[-1,0,0],LW:[30,64,13],RW:[30,64,-13],LEp:[0,-1,1],REp:[0,-1,-1]},
+        D:{P:[0,13,0],up:[-1,0,0],fw:[0,1,0],LA:[52,66,-12],RA:[52,66,12],LKp:[0,1,0],RKp:[0,1,0],LW:[-24,36,-12],RW:[-24,36,12],LEp:[0,-1,-1],REp:[0,-1,1]}},
+   {t:.25,A:{P:[54,70,-2],up:[-.55,.83,0],fw:[-.83,-.55,0],LA:[30,6,4],RA:[72,6,-24],LKp:[-1,0,0],RKp:[-1,0,0],LW:[40,52,12],RW:[30,24,-26],LEp:[0,-1,1],REp:[0,-1,-1]},
+        D:{P:[0,13,0],up:[-1,0,0],fw:[0,1,0],LA:[42,8,-30],RA:[46,56,10],LKp:[0,1,-1],RKp:[0,1,0],LW:[-24,36,-12],RW:[-24,36,12],LEp:[0,-1,-1],REp:[0,-1,1]}},
+   {t:.45,A:{P:[36,50,-14],up:[-.65,.7,-.3],fw:[-.7,-.65,0],LKt:[16,22,-12],LA:[50,8,6],RA:[72,6,-44],LKp:[-1,0,0],RKp:[-1,0,-.3],LW:[26,40,16],RW:[-12,36,-14],LEp:[0,-1,1],REp:[0,-1,-1]},
+        D:{P:[0,13,0],up:[-1,0,0],fw:[0,1,0],LA:[40,7,-28],RA:[40,30,24],LKp:[0,1,-.3],RKp:[0,1,1],LW:[-6,40,-18],RW:[-16,38,-4],LEp:[0,-1,-1],REp:[0,-1,1]}},
+   {t:.7,A:{P:[12,14,-34],up:[-.75,.4,.52],fw:[-.32,-.91,.24],LA:[56,6,-26],RA:[40,6,-70],LKp:[0,1,0],RKp:[0,1,0],LW:[24,24,14],RW:[-50,12,6],LEp:[.3,.6,-.3],REp:[-.3,.6,-.3]},
+        D:{P:[0,13,0],up:[-1,0,0],fw:[0,1,.1],LA:[80,6,-12],RA:[34,7,12],LKp:[0,1,0],RKp:[0,1,0],LW:[-30,34,-16],RW:[-30,36,-4],LEp:[.5,-.4,-1],REp:[.5,-.4,1]}},
+   {t:1,A:{P:[-16,32,-32],up:[-.19,.155,.97],hd:[0,0,0],fw:[0,-1,0],LKt:[-4,8,-72],RKt:[-34,8,-72],LA:[-4,8,-112],RA:[-34,8,-112],LKp:[0,-1,0],RKp:[0,-1,0],RW:[-62,8,8],LW:[40,8,34],LEp:[.3,.6,-.3],REp:[-.3,.6,-.3]},
+        D:{P:[0,13,0],up:[-1,0,0],hd:[0,0,0],fw:[0,1,-.15],LA:[34,7,-12],RA:[34,7,12],LKp:[0,1,0],RKp:[0,1,0],LW:[-38,32,-10],RW:[-40,32,-2],LEp:[.5,-.4,-1],REp:[.5,-.4,1]}}],
+  forces:[
+   {lab:"Pin his knee",col:"#d3263a",from:.1,to:.5,at:S=>S.A.Rw,dir:[0,-1,0],len:22,off:8},
+   {lab:"Knee across his thigh",col:"#0f8b8d",from:.3,to:.55,at:S=>S.A.Lk,dir:[0,-.5,-1],len:24,off:9},
+   {lab:"Hip to the side",col:"#e09a00",from:.5,to:.75,at:S=>S.A.P,dir:[0,-.6,-.8],len:28,off:14}],
+  steps:[
+   [0,"1 · Control his legs","Grips on his pants at the knees or shins, posture up, weight back out of reach of his feet."],
+   [.25,"2 · Step in","Pin one knee to the mat and step your other leg in between his legs."],
+   [.45,"3 · Knee down","Drop that knee onto the mat across his thigh, your chest coming over him."],
+   [.7,"4 · Hip to the side","Sit your hip down on the mat beside him, chest on his chest, his far arm under control."],
+   [1,"5 · Side control","Turn to face him, knees by his hips: side control."]],
+  readout:(S,t)=>[t<.45?"Standing in his guard":t<.85?"Past his legs":"Side control",false],
+  note:"Close to what most gyms call the knee cut (knee slice), finished with a hip drop. Your knee lands on the mat across his thigh: no twist on it.",
+  physics:["Once your knee is across his thigh, his legs can’t get back in front of your hips."]},
+ sg_toreando:{title:"Knee pull to knee on belly",target:[24,40,16],cam:[-1.0,.35],dist:340,
+  keys:[
+   {t:0,A:{P:[64,72,0],up:[-.5,.87,0],fw:[-.87,-.5,0],LA:[74,6,18],RA:[74,6,-18],LKp:[-1,0,0],RKp:[-1,0,0],LW:[30,64,13],RW:[30,64,-13],LEp:[0,-1,1],REp:[0,-1,-1]},
+        D:{P:[0,13,0],up:[-1,0,0],fw:[0,1,0],LA:[52,66,-12],RA:[52,66,12],LKp:[0,1,0],RKp:[0,1,0],LW:[-24,36,-12],RW:[-24,36,12],LEp:[0,-1,-1],REp:[0,-1,1]}},
+   {t:.3,A:{P:[58,74,6],up:[-.4,.92,0],fw:[-.92,-.4,0],LA:[66,6,32],RA:[76,6,-16],LKp:[-1,0,.3],RKp:[-1,0,0],LW:[34,40,4],RW:[30,30,-22],LEp:[0,-1,1],REp:[0,-1,-1]},
+        D:{P:[0,13,0],up:[-1,0,0],fw:[0,1,0],LA:[40,10,-30],RA:[36,20,-8],LKp:[0,1,-1],RKp:[0,1,-1],LW:[-24,36,-12],RW:[-24,36,12],LEp:[0,-1,-1],REp:[0,-1,1]}},
+   {t:.5,A:{P:[40,70,22],up:[-.6,.75,-.2],fw:[-.7,-.6,-.35],LA:[44,6,52],RA:[118,40,-6],LKp:[-1,0,.3],RKp:[0,-1,0],LW:[20,30,6],RW:[8,34,-4],LEp:[0,-1,1],REp:[0,-1,-1]},
+        D:{P:[0,13,0],up:[-1,0,0],fw:[0,1,0],LA:[44,8,-28],RA:[34,10,-12],LKp:[0,1,-1],RKp:[0,1,-1],LW:[-14,40,-10],RW:[-12,40,8],LEp:[0,-1,-1],REp:[0,-1,1]}},
+   {t:.75,A:{P:[2,66,30],up:[-.45,.8,-.4],fw:[-.55,-.35,-.75],RKt:[-4,36,4],RA:[34,8,40],RKp:[0,1,0],LA:[-28,6,68],LKp:[-.5,.5,.5],RW:[-30,40,8],REp:[0,1,1],LW:[8,32,16],LEp:[1,1,0]},
+        D:{P:[0,13,0],up:[-1,0,0],fw:[0,1,0],LA:[40,6,-22],RA:[38,6,8],LKp:[0,1,0],RKp:[0,1,0],RW:[-4,42,10],REp:[0,-1,1],LW:[-2,44,-2],LEp:[0,-1,-1]}},
+   {t:1,A:{P:[0,64,30],up:[-.45,.8,-.4],fw:[-.55,-.35,-.75],RKt:[-6,34,2],RA:[30,6,40],RKp:[0,1,0],LA:[-30,6,70],LKp:[-.5,.5,.5],RW:[-30,40,8],REp:[0,1,1],LW:[8,30,16],LEp:[1,1,0]},
+        D:{P:[0,13,0],up:[-1,0,0],fw:[0,1,0],LA:[40,6,-18],RA:[40,6,18],LKp:[0,1,0],RKp:[0,1,0],RW:[-4,42,10],REp:[0,-1,1],LW:[-2,44,-2],LEp:[0,-1,-1]}}],
+  forces:[
+   {lab:"Pull his knee back and in",col:"#d3263a",from:.1,to:.4,at:S=>S.A.Lw,dir:[1,0,-1],len:24,off:8},
+   {lab:"Step out",col:"#0f8b8d",from:.15,to:.4,at:S=>S.A.La,dir:[0,0,1],len:22,off:8},
+   {lab:"Kick back",col:"#e09a00",from:.35,to:.55,at:S=>S.A.Ra,dir:[1,0,0],len:26,off:9},
+   {lab:"Knee on belly",col:"#2a7bd5",from:.6,to:.9,at:S=>S.A.Rk,dir:[0,-1,0],len:24,off:9}],
+  steps:[
+   [0,"1 · Grip his knees","Grips on his pants at the knees, posture up."],
+   [.3,"2 · Pull one knee back and in","Pull one of his knees back toward you and across his body; at the same time take a small step out with your leg on that side."],
+   [.5,"3 · Kick the other leg back","Kick your other leg back so his legs can’t hook or block it."],
+   [.75,"4 · Drop the knee","Bring that knee straight down onto his belly, shin diagonal, other foot posted wide."],
+   [1,"5 · Knee on belly","Weight on the knee, hands on his collar and hip."]],
+  readout:(S,t)=>[t<.45?"In front of his legs":t<.7?"Going around his legs":"Knee on belly",false],
+  note:"A variation of the toreando (bullfighter) pass, also taught as a knee-pull pass, finishing straight in knee on belly.",
+  physics:["Pulling his knee across turns his hips away from you: his legs end up pointing away from the side you pass to."]},
+ bk_survive:{title:"Back survival posture",target:[-10,40,0],cam:[1.1,.3],dist:290,book:"1-0",
+  keys:[
+   {t:0,A:{P:[0,13,0],up:[-.1,.99,0],fw:[.99,.1,0],LA:[86,6,-18],RA:[86,6,18],LKp:[0,1,0],RKp:[0,1,0],LW:[28,30,-17],RW:[28,30,17],LEp:[0,-1,-.6],REp:[0,-1,.6]},
+        D:{P:[-28,13,0],up:[-.25,.97,0],fw:[.97,.25,0],LKt:[-4,34,-30],RKt:[-4,34,30],LA:[26,24,-5],RA:[26,24,5],LKp:[0,1,-1],RKp:[0,1,1],RW:[2,58,-14],REp:[0,1,0],LW:[2,48,-16],LEp:[0,-1,-.5]}},
+   {t:.5,A:{P:[0,13,0],up:[-.18,.98,0],fw:[.98,.18,0],LA:[86,6,-17],RA:[86,6,17],LKp:[0,1,0],RKp:[0,1,0],LW:[10,50,-6],RW:[10,52,4],LEt:[4,36,-15],REt:[4,36,15]},
+        D:{P:[-28,13,0],up:[-.25,.97,0],fw:[.97,.25,0],LKt:[-4,34,-30],RKt:[-4,34,30],LA:[26,24,-5],RA:[26,24,5],LKp:[0,1,-1],RKp:[0,1,1],RW:[4,56,-15],REp:[0,1,0],LW:[2,48,-16],LEp:[0,-1,-.5]}},
+   {t:1,A:{P:[0,13,0],up:[-.2,.98,0],fw:[.98,.2,0],cu:[.05,1,0],hd:[.25,-.15,0],LA:[86,6,-16],RA:[86,6,16],LKp:[0,1,0],RKp:[0,1,0],RW:[6,63,-7],LW:[2,59,8],REt:[8,40,13],LEt:[3,38,-13]},
+        D:{P:[-28,13,0],up:[-.25,.97,0],fw:[.97,.25,0],LKt:[-4,34,-30],RKt:[-4,34,30],LA:[26,24,-5],RA:[26,24,5],LKp:[0,1,-1],RKp:[0,1,1],RW:[8,52,-15],REp:[0,1,0],LW:[2,48,-16],LEp:[0,-1,-.5]}}],
+  forces:[{lab:"Cover your collar",col:"#d3263a",from:.2,to:.9,at:S=>S.A.Rw,dir:[0,1,0],len:20,off:8},
+          {lab:"Elbows tight",col:"#0f8b8d",from:.4,to:1,at:S=>S.A.Re,dir:[0,0,-1],len:18,off:8}],
+  steps:[
+   [0,"1 · Neck open","He has your back and your hands are down: your neck is free for his choke."],
+   [.5,"2 · Hands up, elbows in","Bring both hands up the middle of your body, elbows sliding along your ribs."],
+   [1,"3 · Back survival posture","One hand covers your own inside collar at the neck; the other crosses over it to cover the other side. Elbows tight to your body, hands relaxed."]],
+  readout:(S,t)=>[t<.5?"Neck open":"Neck covered, elbows hidden",t<.5],
+  physics:["Every choke from the back needs a hand or forearm at your neck. Two hands already there means he must remove one before he can start.","Elbows tight to your ribs leave him nothing to grab to control or attack your arms."]},
+ bk_handfight:{title:"Hand fighting in the back survival posture",target:[-8,48,0],cam:[1.25,.22],dist:250,book:"1-1",
+  keys:[
+   {t:0,A:{P:[0,13,0],up:[-.2,.98,0],fw:[.98,.2,0],cu:[.05,1,0],hd:[.25,-.15,0],LA:[86,6,-16],RA:[86,6,16],LKp:[0,1,0],RKp:[0,1,0],RW:[6,63,-7],LW:[2,59,8],REt:[8,40,13],LEt:[3,38,-13]},
+        D:{P:[-28,13,0],up:[-.25,.97,0],fw:[.97,.25,0],LKt:[-4,34,-30],RKt:[-4,34,30],LA:[26,24,-5],RA:[26,24,5],LKp:[0,1,-1],RKp:[0,1,1],RW:[8,52,-15],REp:[0,1,0],LW:[2,48,-16],LEp:[0,-1,-.5]}},
+   {t:.25,A:{P:[0,13,0],up:[-.2,.98,0],fw:[.98,.2,0],LA:[86,6,-16],RA:[86,6,16],LKp:[0,1,0],RKp:[0,1,0],RW:[6,70,-8],LW:[-1,59,8],REt:[8,46,10],LEt:[1,38,-13]},
+        D:{P:[-28,13,0],up:[-.25,.97,0],fw:[.97,.25,0],LKt:[-4,34,-30],RKt:[-4,34,30],LA:[26,24,-5],RA:[26,24,5],LKp:[0,1,-1],RKp:[0,1,1],RW:[10,70,-12],REp:[0,1,0],LW:[2,48,-16],LEp:[0,-1,-.5]}},
+   {t:.45,A:{P:[0,13,0],up:[-.2,.98,0],fw:[.98,.2,0],cu:[.05,1,0],hd:[.25,-.15,0],LA:[86,6,-16],RA:[86,6,16],LKp:[0,1,0],RKp:[0,1,0],RW:[6,63,-7],LW:[2,59,8],REt:[8,40,13],LEt:[3,38,-13]},
+        D:{P:[-28,13,0],up:[-.25,.97,0],fw:[.97,.25,0],LKt:[-4,34,-30],RKt:[-4,34,30],LA:[26,24,-5],RA:[26,24,5],LKp:[0,1,-1],RKp:[0,1,1],RW:[8,52,-15],REp:[0,1,0],LW:[2,48,-16],LEp:[0,-1,-.5]}},
+   {t:.7,A:{P:[0,13,0],up:[-.2,.98,0],fw:[.98,.2,0],LA:[86,6,-16],RA:[86,6,16],LKp:[0,1,0],RKp:[0,1,0],RW:[3,63,-7],LW:[5,64,3],REt:[6,40,13],LEt:[4,42,-12]},
+        D:{P:[-28,13,0],up:[-.25,.97,0],fw:[.97,.25,0],LKt:[-4,34,-30],RKt:[-4,34,30],LA:[26,24,-5],RA:[26,24,5],LKp:[0,1,-1],RKp:[0,1,1],RW:[8,52,-15],REp:[0,1,0],LW:[10,62,-6],LEp:[0,-1,-.5]}},
+   {t:1,A:{P:[0,13,0],up:[-.2,.98,0],fw:[.98,.2,0],cu:[.05,1,0],hd:[.25,-.15,0],LA:[86,6,-16],RA:[86,6,16],LKp:[0,1,0],RKp:[0,1,0],RW:[6,63,-7],LW:[2,59,8],REt:[8,40,13],LEt:[3,38,-13]},
+        D:{P:[-28,13,0],up:[-.25,.97,0],fw:[.97,.25,0],LKt:[-4,34,-30],RKt:[-4,34,30],LA:[26,24,-5],RA:[26,24,5],LKp:[0,1,-1],RKp:[0,1,1],RW:[8,52,-15],REp:[0,1,0],LW:[2,48,-16],LEp:[0,-1,-.5]}}],
+  contacts:[["A","Rhand","D","Rhand"],["A","Lhand","D","Lhand"],["A","Rfa","D","Rhand"],["A","Lfa","D","Lhand"]],
+  forces:[{lab:"He reaches for the collar",col:"#d3263a",from:.1,to:.28,at:S=>S.D.Rw,dir:[0,1,.2],len:20,off:8},
+          {lab:"Meet it, don’t chase it",col:"#0f8b8d",from:.15,to:.35,at:S=>S.A.Rw,dir:[0,1,0],len:18,off:8},
+          {lab:"His other hand",col:"#d3263a",from:.52,to:.72,at:S=>S.D.Lw,dir:[0,1,.2],len:20,off:8}],
+  steps:[
+   [0,"1 · Survival posture","Hands crossed at your collar, relaxed, elbows in."],
+   [.25,"2 · His choking arm attacks","Your inside hand rises just enough to meet his hand. Don’t reach for it."],
+   [.45,"3 · Back to the posture","As soon as he stops, return to the starting position."],
+   [.7,"4 · His other arm attacks","Your outside hand blocks it the same way, without reaching."],
+   [1,"5 · Back to the posture","He can only attack with one arm at a time while he keeps the position."]],
+  readout:(S,t)=>[`Your elbows ${Math.round(Math.min(V.len(V.sub(S.A.Le,S.A.Lh)),V.len(V.sub(S.A.Re,S.A.Rh))))} cm from your hips`,false],
+  physics:["Chasing his hand moves your elbow away from your ribs, and an open elbow is what he needs to control or attack the arm.","He needs one arm to hold you, so only one hand can attack at a time: two relaxed hands are enough."]},
+ bk_scoop:{title:"The Scoop",target:[-8,30,0],cam:[.6,.3],dist:310,book:"1-2",
+  keys:[
+   {t:0,A:{P:[0,13,0],up:[-.2,.98,0],fw:[.98,.2,0],cu:[.05,1,0],hd:[.25,-.15,0],LA:[86,6,-16],RA:[86,6,16],LKp:[0,1,0],RKp:[0,1,0],RW:[6,63,-7],LW:[2,59,8],REt:[8,40,13],LEt:[3,38,-13]},
+        D:{P:[-28,13,0],up:[-.25,.97,0],fw:[.97,.25,0],LKt:[-4,34,-30],RKt:[-4,34,30],LA:[26,24,-5],RA:[26,24,5],LKp:[0,1,-1],RKp:[0,1,1],RW:[8,52,-15],REp:[0,1,0],LW:[2,48,-16],LEp:[0,-1,-.5]}},
+   {t:.4,A:{P:[8,13,0],up:[-.4,.92,0],fw:[.92,.4,0],LA:[72,6,-30],RA:[72,6,30],LKp:[0,1,-.4],RKp:[0,1,.4],RW:[0,58,-7],LW:[-4,54,8],REt:[6,34,13],LEt:[2,32,-13]},
+        D:{P:[-30,13,0],up:[-.32,.95,0],fw:[.95,.32,0],LKt:[-2,32,-34],RKt:[-2,32,34],LA:[30,20,-10],RA:[30,20,10],LKp:[0,1,-1],RKp:[0,1,1],RW:[2,46,-15],REp:[0,1,0],LW:[0,42,-16],LEp:[0,-1,-.5]}},
+   {t:1,A:{P:[28,12,0],up:[-.8,.6,0],fw:[.6,.8,0],cu:[-.45,.89,0],hd:[.35,-.1,0],LA:[68,6,-38],RA:[68,6,38],LKp:[.3,1,-.6],RKp:[.3,1,.6],RW:[-6,42,-7],LW:[-11,38,8],REt:[6,24,13],LEt:[1,22,-13]},
+        D:{P:[-34,13,0],up:[-.4,.92,0],fw:[.92,.4,0],LKt:[-6,36,-38],RKt:[-6,36,38],LA:[30,22,-16],RA:[30,22,16],LKp:[0,1,-1],RKp:[0,1,1],RW:[-4,36,-16],REp:[0,1,0],LW:[-6,30,-18],LEp:[0,-1,-.5]}}],
+  forces:[{lab:"Sink your weight",col:"#e09a00",from:.1,to:.6,at:S=>S.A.P,dir:[1,-.3,0],len:28,off:14},
+          {lab:"Feet wide, knees bent",col:"#0f8b8d",from:.5,to:1,at:S=>S.A.La,dir:[0,0,-1],len:20,off:8}],
+  steps:[
+   [0,"1 · From the survival posture","Hands stay crossed at your collar the whole time: the Scoop never opens your neck."],
+   [.4,"2 · Hide your elbows, sink","Elbows tucked inside his knees, then slide your hips forward and start dropping your weight toward the mat."],
+   [1,"3 · Scoop","Keep pulling your body down, away from his chest. Legs bent and wide, feet planted, so he can’t rock you to either side."]],
+  readout:(S,t)=>[`Your head ${Math.round(S.D.chest[1]-S.A.H[1])} cm below his chest`,t<.4],
+  physics:["Every choke from the back needs your neck level with his arms. With your head down at his chest, his arms are above you with no angle.","Wide, bent legs act as two kickstands: he can’t roll you onto the side he wants."]},
+ mk_grabhook:{title:"Mistake: grabbing his hook",target:[-8, 46, 0],cam:[1.1, 0.3],dist:290,book:"1-3",
+  keys:[
+   {t:0,A:{P:[0,13,0],up:[-0.2,0.98,0],fw:[0.98,0.2,0],cu:[0.05,1,0],hd:[0.25,-0.15,0],LA:[86,6,-16],RA:[86,6,16],LKp:[0,1,0],RKp:[0,1,0],RW:[6,63,-7],LW:[2,59,8],REt:[8,40,13],LEt:[3,38,-13]},
+        D:{P:[-28,13,0],up:[-0.25,0.97,0],fw:[0.97,0.25,0],LKt:[-4,34,-30],RKt:[-4,34,30],LA:[26,24,-5],RA:[26,24,5],LKp:[0,1,-1],RKp:[0,1,1],RW:[8,52,-15],REp:[0,1,0],LW:[2,48,-16],LEp:[0,-1,-0.5]}},
+   {t:0.35,A:{P:[0,13,0],up:[-0.2,0.98,0],fw:[0.98,0.2,0],cu:[0.05,1,0],hd:[0.25,-0.15,0],LA:[86,6,-16],RA:[86,6,16],LKp:[0,1,0],RKp:[0,1,0],RW:[26,28,9],LW:[1,58,6],REt:[16,38,22],LEt:[3,38,-13]},
+        D:{P:[-28,13,0],up:[-0.25,0.97,0],fw:[0.97,0.25,0],LKt:[-4,34,-30],RKt:[-4,34,30],LA:[26,24,-5],RA:[26,24,5],LKp:[0,1,-1],RKp:[0,1,1],RW:[10,56,-12],REp:[0,1,0],LW:[2,48,-16],LEp:[0,-1,-0.5]}},
+   {t:0.6,A:{P:[0,13,0],up:[-0.2,0.98,0],fw:[0.98,0.2,0],cu:[0.05,1,0],hd:[0.25,-0.15,0],LA:[86,6,-16],RA:[86,6,16],LKp:[0,1,0],RKp:[0,1,0],RW:[24,26,10],LW:[3,60,4],REt:[14,36,22],LEt:[3,38,-13]},
+        D:{P:[-28,13,0],up:[-0.25,0.97,0],fw:[0.97,0.25,0],LKt:[-4,34,-30],RKt:[-4,34,30],LA:[26,24,-5],RA:[26,24,5],LKp:[0,1,-1],RKp:[0,1,1],RW:[2,68,-12],REp:[0,1,0],LW:[2,48,-16],LEp:[0,-1,-0.5],REt:[4,60,14]}},
+   {t:1,A:{P:[0,13,0],up:[-0.15,0.99,0],fw:[0.99,0.15,0],cu:[0.05,1,0],hd:[0.25,-0.15,0],LA:[86,6,-16],RA:[86,6,16],LKp:[0,1,0],RKp:[0,1,0],RW:[6,64,9],LW:[6,62,-9],REt:[10,44,16],LEt:[10,42,-16]},
+        D:{P:[-28,13,0],up:[-0.2,0.98,0],fw:[0.98,0.2,0],LKt:[-4,34,-30],RKt:[-4,34,30],LA:[26,24,-5],RA:[26,24,5],LKp:[0,1,-1],RKp:[0,1,1],RW:[-2,69,-13],LW:[-24,82,-4],REt:[3,62,14],LEt:[-30,66,-22]}}],
+  contacts:[["D","Rfa","A","neck"],["D","Rhand","A","neck"],["D","Rfa","A","head"],["D","Lhand","A","head"],["A","Rhand","D","Rfa"],["A","Lhand","D","Rfa"]],
+  forces:[{lab:"Hand leaves the neck",col:"#d3263a",from:0.15,to:0.45,at:S=>S.A.Rw,dir:[1, -1, 0],len:22,off:8},{lab:"He takes the space",col:"#d3263a",from:0.45,to:0.9,at:S=>S.D.Rw,dir:[0, 1, -0.3],len:22,off:8}],
+  steps:[
+   [0, "1 \u00b7 Survival posture", "Hands crossed at your collar."],
+   [0.35, "2 \u00b7 Reaching for his hook", "One hand leaves your neck to push or pull his foot off your thigh."],
+   [0.6, "3 \u00b7 The neck opens", "That side of your collar is now uncovered, and his arm is already there."],
+   [1, "4 \u00b7 Choked", "He slides his forearm across your throat before you can turn to face him."]],
+  readout:(S,t)=>[t<0.85?"Your neck: still covered":"He has the choke",t>=0.85],
+  physics:["His hooks are not what submits you; his arms at your neck are. Trading neck defence for a hook is a bad deal.", "Against a less experienced partner the quick turn may work; against someone who knows the back it gets you choked."]},
+ mk_bridge:{title:"Mistake: bridging back into him",target:[-14, 36, 0],cam:[1.1, 0.3],dist:320,book:"1-3",
+  keys:[
+   {t:0,A:{P:[0,13,0],up:[-0.2,0.98,0],fw:[0.98,0.2,0],cu:[0.05,1,0],hd:[0.25,-0.15,0],LA:[86,6,-16],RA:[86,6,16],LKp:[0,1,0],RKp:[0,1,0],RW:[6,63,-7],LW:[2,59,8],REt:[8,40,13],LEt:[3,38,-13]},
+        D:{P:[-28,13,0],up:[-0.25,0.97,0],fw:[0.97,0.25,0],LKt:[-4,34,-30],RKt:[-4,34,30],LA:[26,24,-5],RA:[26,24,5],LKp:[0,1,-1],RKp:[0,1,1],RW:[8,52,-15],REp:[0,1,0],LW:[2,48,-16],LEp:[0,-1,-0.5]}},
+   {t:0.45,A:{P:[-4,22,0],up:[-0.78,0.62,0],fw:[0.62,0.78,0],cu:[0.05,1,0],hd:[0.25,-0.15,0],LA:[44,6,-24],RA:[44,6,24],LKp:[0,1,-0.3],RKp:[0,1,0.3],RW:[-12,52,-8],LW:[-16,48,8],REt:[-4,34,14],LEt:[-6,32,-14]},
+        D:{P:[-32,13,0],up:[-0.75,0.66,0],fw:[0.66,0.75,0],LKt:[-8,30,-32],RKt:[-8,30,32],LA:[14,16,-22],RA:[14,16,22],LKp:[0,1,-1],RKp:[0,1,1],RW:[-10,58,-16],REp:[0,1,0],LW:[-12,44,-18],LEp:[0,-1,-0.5]}},
+   {t:0.7,A:{P:[-4,22,0],up:[-0.78,0.62,0],fw:[0.62,0.78,0],cu:[0.05,1,0],hd:[0.25,-0.15,0],LA:[44,6,-24],RA:[44,6,24],LKp:[0,1,-0.3],RKp:[0,1,0.3],RW:[-12,52,-8],LW:[-16,48,8],REt:[-4,34,14],LEt:[-6,32,-14]},
+        D:{P:[-32,13,0],up:[-0.75,0.66,0],fw:[0.66,0.75,0],LKt:[-8,30,-32],RKt:[-8,30,32],LA:[14,16,-22],RA:[14,16,22],LKp:[0,1,-1],RKp:[0,1,1],RW:[-10,58,-16],REp:[0,1,0],LW:[-14,46,-16],LEp:[0,-1,-0.5],LEt:[-30,34,-24]}},
+   {t:1,A:{P:[-4,22,0],up:[-0.78,0.62,0],fw:[0.62,0.78,0],cu:[0.05,1,0],hd:[0.25,-0.15,0],LA:[44,6,-24],RA:[44,6,24],LKp:[0,1,-0.3],RKp:[0,1,0.3],RW:[-12,58,9],LW:[-12,56,-8],REt:[-2,40,18],LEt:[-2,38,-18]},
+        D:{P:[-32,13,0],up:[-0.75,0.66,0],fw:[0.66,0.75,0],LKt:[-8,30,-32],RKt:[-8,30,32],LA:[14,16,-22],RA:[14,16,22],LKp:[0,1,-1],RKp:[0,1,1],RW:[-24,66,-14],LW:[-14,46,-16],REt:[-16,60,16],LEt:[-30,34,-24]}}],
+  contacts:[["D","Rfa","A","neck"],["D","Rhand","A","neck"],["D","Rfa","A","head"],["D","Lhand","A","head"],["A","Rhand","D","Rfa"],["A","Lhand","D","Rfa"]],
+  forces:[{lab:"Bridge back",col:"#d3263a",from:0.1,to:0.45,at:S=>S.A.P,dir:[-1, 0.4, 0],len:22,off:8},{lab:"Over-and-under grip",col:"#d3263a",from:0.5,to:0.9,at:S=>S.D.Lw,dir:[0, 1, 0],len:22,off:8}],
+  steps:[
+   [0, "1 \u00b7 Survival posture", "Hands crossed at your collar."],
+   [0.45, "2 \u00b7 Bridging back", "You push off your feet and drive your back into his chest to scoot your hips to the side."],
+   [0.7, "3 \u00b7 Your back on his chest", "That is exactly where he wants you: his over-and-under grip gets tighter, not looser."],
+   [1, "4 \u00b7 Choked", "Glued to his chest, your neck lines up with his arm."]],
+  readout:(S,t)=>[t<0.85?"Your neck: still covered":"He has the choke",t>=0.85],
+  physics:["A bridge pushes your upper back into his upper chest: the contact he needs to control you.", "With both his underhooks, bridging does nothing to break his grip."]},
+ mk_armpull:{title:"Mistake: pulling his arm off",target:[-8, 46, 0],cam:[1.1, 0.3],dist:290,book:"1-3",
+  keys:[
+   {t:0,A:{P:[0,13,0],up:[-0.2,0.98,0],fw:[0.98,0.2,0],cu:[0.05,1,0],hd:[0.25,-0.15,0],LA:[86,6,-16],RA:[86,6,16],LKp:[0,1,0],RKp:[0,1,0],RW:[6,63,-7],LW:[2,59,8],REt:[8,40,13],LEt:[3,38,-13]},
+        D:{P:[-28,13,0],up:[-0.25,0.97,0],fw:[0.97,0.25,0],LKt:[-4,34,-30],RKt:[-4,34,30],LA:[26,24,-5],RA:[26,24,5],LKp:[0,1,-1],RKp:[0,1,1],RW:[8,52,-15],REp:[0,1,0],LW:[2,48,-16],LEp:[0,-1,-0.5]}},
+   {t:0.4,A:{P:[0,13,0],up:[0.25,0.97,0],fw:[0.97,-0.25,0],cu:[0.05,1,0],hd:[0.25,-0.15,0],LA:[86,6,-16],RA:[86,6,16],LKp:[0,1,0],RKp:[0,1,0],RW:[8,56,4],LW:[10,52,-6],REt:[14,40,16],LEt:[14,36,-14]},
+        D:{P:[-22,14,0],up:[0.1,0.99,0],fw:[0.99,-0.1,0],LKt:[-4,34,-30],RKt:[-4,34,30],LA:[26,24,-5],RA:[26,24,5],LKp:[0,1,-1],RKp:[0,1,1],RW:[10,58,-6],REp:[0,1,0],LW:[6,46,-16],LEp:[0,-1,-0.5]}},
+   {t:0.65,A:{P:[0,13,0],up:[0.15,0.99,0],fw:[0.97,-0.25,0],cu:[0.05,1,0],hd:[0.25,-0.15,0],LA:[86,6,-16],RA:[86,6,16],LKp:[0,1,0],RKp:[0,1,0],RW:[8,56,4],LW:[10,52,-6],REt:[14,40,16],LEt:[14,36,-14]},
+        D:{P:[-22,14,0],up:[0.1,0.99,0],fw:[0.99,-0.1,0],LKt:[-4,34,-30],RKt:[-4,34,30],LA:[26,24,-5],RA:[26,24,5],LKp:[0,1,-1],RKp:[0,1,1],RW:[2,66,-12],REp:[0,1,0],LW:[6,46,-16],LEp:[0,-1,-0.5],REt:[4,58,14]}},
+   {t:1,A:{P:[0,13,0],up:[-0.15,0.99,0],fw:[0.99,0.15,0],cu:[0.05,1,0],hd:[0.25,-0.15,0],LA:[86,6,-16],RA:[86,6,16],LKp:[0,1,0],RKp:[0,1,0],RW:[6,64,9],LW:[6,62,-9],REt:[10,44,16],LEt:[10,42,-16]},
+        D:{P:[-28,13,0],up:[-0.2,0.98,0],fw:[0.98,0.2,0],LKt:[-4,34,-30],RKt:[-4,34,30],LA:[26,24,-5],RA:[26,24,5],LKp:[0,1,-1],RKp:[0,1,1],RW:[-2,69,-13],LW:[-24,82,-4],REt:[3,62,14],LEt:[-30,66,-22]}}],
+  contacts:[["D","Rfa","A","neck"],["D","Rhand","A","neck"],["D","Rfa","A","head"],["D","Lhand","A","head"],["A","Rhand","D","Rfa"],["A","Lhand","D","Rfa"]],
+  forces:[{lab:"Pull with strength",col:"#d3263a",from:0.15,to:0.5,at:S=>S.A.Rw,dir:[1, -0.3, 0],len:22,off:8},{lab:"He follows and chokes",col:"#d3263a",from:0.5,to:0.9,at:S=>S.D.Rw,dir:[0, 1, -0.3],len:22,off:8}],
+  steps:[
+   [0, "1 \u00b7 Survival posture", "Hands crossed at your collar."],
+   [0.4, "2 \u00b7 Pulling his arm", "Both hands grab his arm and pull forward, as if throwing him over your shoulder."],
+   [0.65, "3 \u00b7 He follows", "He keeps his hooks and comes forward with you; his grip never breaks."],
+   [1, "4 \u00b7 Choked", "With both your hands on one arm, nothing covers your collar."]],
+  readout:(S,t)=>[t<0.85?"Your neck: still covered":"He has the choke",t>=0.85],
+  physics:["It relies on strength. A heavier or experienced partner simply follows you and keeps the grip.", "Both your hands on his arm leaves your collar free."]},
+ mk_wrongside:{title:"Mistake: falling to the wrong side",target:[-8, 34, -10],cam:[1.6, 0.35],dist:320,book:"1-3",
+  keys:[
+   {t:0,A:{P:[0,13,0],up:[-0.2,0.98,0],fw:[0.98,0.2,0],cu:[0.05,1,0],hd:[0.25,-0.15,0],LA:[86,6,-16],RA:[86,6,16],LKp:[0,1,0],RKp:[0,1,0],RW:[6,63,-7],LW:[2,59,8],REt:[8,40,13],LEt:[3,38,-13]},
+        D:{P:[-28,13,0],up:[-0.25,0.97,0],fw:[0.97,0.25,0],LKt:[-4,34,-30],RKt:[-4,34,30],LA:[26,24,-5],RA:[26,24,5],LKp:[0,1,-1],RKp:[0,1,1],RW:[8,52,-15],REp:[0,1,0],LW:[2,48,-16],LEp:[0,-1,-0.5]}},
+   {t:0.5,A:{P:[4,13,-6],up:[-0.55,0.45,-0.7],fw:[0.6,0.75,-0.1],cu:[0.05,1,0],hd:[0.25,-0.15,0],LA:[80,6,-30],RA:[82,10,4],LKp:[0,1,0],RKp:[0,1,0],RW:[-4,48,-20],LW:[-8,44,-6],REt:[2,32,-10],LEt:[-2,26,-24]},
+        D:{P:[-26,13,-4],up:[-0.4,0.55,-0.73],fw:[0.75,0.6,-0.1],LKt:[-6,22,-34],RKt:[-2,42,22],LA:[22,12,-14],RA:[24,30,4],LKp:[0,1,-1],RKp:[0,1,1],RW:[-8,48,-26],REp:[0,1,0],LW:[-40,8,-36],LEp:[0,-1,-0.5],LEt:[-40,28,-34]}},
+   {t:1,A:{P:[4,13,-6],up:[-0.55,0.45,-0.7],fw:[0.6,0.75,-0.1],cu:[0.05,1,0],hd:[0.25,-0.15,0],LA:[80,6,-30],RA:[82,10,4],LKp:[0,1,0],RKp:[0,1,0],RW:[-6,52,-8],LW:[-8,48,-18],REt:[2,32,-10],LEt:[-2,26,-24]},
+        D:{P:[-26,13,-4],up:[-0.4,0.55,-0.73],fw:[0.75,0.6,-0.1],LKt:[-6,22,-34],RKt:[-2,42,22],LA:[22,12,-14],RA:[24,30,4],LKp:[0,1,-1],RKp:[0,1,1],RW:[-16,58,-26],LW:[-42,8,-38],LEt:[-42,28,-36],REt:[-6,56,0]}}],
+  contacts:[["D","Rfa","A","neck"],["D","Rhand","A","neck"],["D","Rfa","A","head"],["D","Lhand","A","head"],["A","Rhand","D","Rfa"],["A","Lhand","D","Rfa"]],
+  forces:[{lab:"Away from the choking arm",col:"#d3263a",from:0.1,to:0.5,at:S=>S.A.P,dir:[0, -0.3, -1],len:22,off:8},{lab:"The choke tightens",col:"#d3263a",from:0.55,to:0.95,at:S=>S.D.Rw,dir:[0, 0, -1],len:22,off:8}],
+  steps:[
+   [0, "1 \u00b7 Survival posture", "His choking arm comes over your right shoulder."],
+   [0.5, "2 \u00b7 Falling to the wrong side", "You fall to your left, away from his choking arm."],
+   [1, "3 \u00b7 Choked", "On that side his arm wraps tighter around your neck: the fall gave the choke extra leverage."]],
+  readout:(S,t)=>[t<0.85?"Your neck: still covered":"He has the choke",t>=0.85],
+  physics:["Going to the side while he controls your neck adds leverage to his choke when it\u2019s the wrong side.", "Even toward the correct side, a strong partner can pull you back: survive first, move later."]},
+ mk_earblock:{title:"Mistake: the ear block",target:[-8, 46, 0],cam:[1.1, 0.3],dist:290,book:"1-3",
+  keys:[
+   {t:0,A:{P:[0,13,0],up:[-0.2,0.98,0],fw:[0.98,0.2,0],cu:[0.05,1,0],hd:[0.25,-0.15,0],LA:[86,6,-16],RA:[86,6,16],LKp:[0,1,0],RKp:[0,1,0],RW:[6,63,-7],LW:[2,59,8],REt:[8,40,13],LEt:[3,38,-13]},
+        D:{P:[-28,13,0],up:[-0.25,0.97,0],fw:[0.97,0.25,0],LKt:[-4,34,-30],RKt:[-4,34,30],LA:[26,24,-5],RA:[26,24,5],LKp:[0,1,-1],RKp:[0,1,1],RW:[8,52,-15],REp:[0,1,0],LW:[2,48,-16],LEp:[0,-1,-0.5]}},
+   {t:0.35,A:{P:[0,13,0],up:[-0.2,0.98,0],fw:[0.98,0.2,0],cu:[0.05,1,0],hd:[0.25,-0.15,0],LA:[86,6,-16],RA:[86,6,16],LKp:[0,1,0],RKp:[0,1,0],RW:[-16,76,8],LW:[-6,62,16],REt:[4,78,18],LEt:[6,44,-6]},
+        D:{P:[-28,13,0],up:[-0.25,0.97,0],fw:[0.97,0.25,0],LKt:[-4,34,-30],RKt:[-4,34,30],LA:[26,24,-5],RA:[26,24,5],LKp:[0,1,-1],RKp:[0,1,1],RW:[8,52,-15],REp:[0,1,0],LW:[2,48,-16],LEp:[0,-1,-0.5]}},
+   {t:0.65,A:{P:[0,13,0],up:[-0.2,0.98,0],fw:[0.98,0.2,0],cu:[0.05,1,0],hd:[0.25,-0.15,0],LA:[86,6,-16],RA:[86,6,16],LKp:[0,1,0],RKp:[0,1,0],RW:[-16,76,8],LW:[-6,62,16],REt:[4,78,18],LEt:[6,44,-6]},
+        D:{P:[-28,13,0],up:[-0.25,0.97,0],fw:[0.97,0.25,0],LKt:[-4,34,-30],RKt:[-4,34,30],LA:[26,24,-5],RA:[26,24,5],LKp:[0,1,-1],RKp:[0,1,1],RW:[8,52,-15],REp:[0,1,0],LW:[0,52,10],LEt:[-18,40,-24]}},
+   {t:1,A:{P:[0,13,0],up:[-0.15,0.99,0],fw:[0.99,0.15,0],cu:[0.05,1,0],hd:[0.25,-0.15,0],LA:[86,6,-16],RA:[86,6,16],LKp:[0,1,0],RKp:[0,1,0],RW:[-14,76,8],LW:[6,62,-9],REt:[6,78,18],LEt:[10,42,-16]},
+        D:{P:[-28,13,0],up:[-0.2,0.98,0],fw:[0.98,0.2,0],LKt:[-4,34,-30],RKt:[-4,34,30],LA:[26,24,-5],RA:[26,24,5],LKp:[0,1,-1],RKp:[0,1,1],RW:[-2,69,-13],LW:[-24,82,-4],REt:[3,62,14],LEt:[-30,66,-22]}}],
+  contacts:[["D","Rfa","A","neck"],["D","Rhand","A","neck"],["D","Rfa","A","head"],["D","Lhand","A","head"],["A","Rhand","D","Rfa"],["A","Lhand","D","Rfa"]],
+  forces:[{lab:"Elbow up and away",col:"#d3263a",from:0.15,to:0.45,at:S=>S.A.Re,dir:[0, 1, 0],len:22,off:8},{lab:"Underhook",col:"#d3263a",from:0.45,to:0.7,at:S=>S.D.Lw,dir:[0, 1, 0.4],len:22,off:8}],
+  steps:[
+   [0, "1 \u00b7 Survival posture", "Hands crossed at your collar."],
+   [0.35, "2 \u00b7 Ear block", "One hand goes behind your neck, the other across to your shoulder: one side of the neck is shut."],
+   [0.65, "3 \u00b7 The body opens", "Your raised elbow gives him the underhook: over-and-under grip."],
+   [1, "4 \u00b7 Choked", "From there he sets up the Ezequiel or another choke on the side you left open."]],
+  readout:(S,t)=>[t<0.85?"Your neck: still covered":"He has the choke",t>=0.85],
+  physics:["It blocks some collar chokes, but the raised elbow opens your whole side to his control.", "Elbows away from your ribs are the holes he is looking for."]},
+ mk_rigid:{title:"Mistake: gripping your own lapels",target:[-8, 46, 0],cam:[1.1, 0.3],dist:290,book:"1-3",
+  keys:[
+   {t:0,A:{P:[0,13,0],up:[-0.2,0.98,0],fw:[0.98,0.2,0],cu:[0.05,1,0],hd:[0.25,-0.15,0],LA:[86,6,-16],RA:[86,6,16],LKp:[0,1,0],RKp:[0,1,0],RW:[6,63,-7],LW:[2,59,8],REt:[8,40,13],LEt:[3,38,-13]},
+        D:{P:[-28,13,0],up:[-0.25,0.97,0],fw:[0.97,0.25,0],LKt:[-4,34,-30],RKt:[-4,34,30],LA:[26,24,-5],RA:[26,24,5],LKp:[0,1,-1],RKp:[0,1,1],RW:[8,52,-15],REp:[0,1,0],LW:[2,48,-16],LEp:[0,-1,-0.5]}},
+   {t:0.35,A:{P:[0,13,0],up:[-0.2,0.98,0],fw:[0.98,0.2,0],cu:[0.05,1,0],hd:[0.25,-0.15,0],LA:[86,6,-16],RA:[86,6,16],LKp:[0,1,0],RKp:[0,1,0],RW:[6,50,-6],LW:[6,50,6],REt:[14,40,20],LEt:[14,38,-20]},
+        D:{P:[-28,13,0],up:[-0.25,0.97,0],fw:[0.97,0.25,0],LKt:[-4,34,-30],RKt:[-4,34,30],LA:[26,24,-5],RA:[26,24,5],LKp:[0,1,-1],RKp:[0,1,1],RW:[8,52,-15],REp:[0,1,0],LW:[2,48,-16],LEp:[0,-1,-0.5]}},
+   {t:0.7,A:{P:[0,13,0],up:[-0.2,0.98,0],fw:[0.98,0.2,0],cu:[0.05,1,0],hd:[0.25,-0.15,0],LA:[86,6,-16],RA:[86,6,16],LKp:[0,1,0],RKp:[0,1,0],RW:[6,50,-6],LW:[6,50,6],REt:[14,40,20],LEt:[14,38,-20]},
+        D:{P:[-28,13,0],up:[-0.25,0.97,0],fw:[0.97,0.25,0],LKt:[-4,34,-30],RKt:[-4,34,30],LA:[26,24,-5],RA:[26,24,5],LKp:[0,1,-1],RKp:[0,1,1],RW:[0,68,-12],REp:[0,1,0],LW:[2,48,-16],LEp:[0,-1,-0.5],REt:[2,60,14]}},
+   {t:1,A:{P:[0,13,0],up:[-0.15,0.99,0],fw:[0.99,0.15,0],cu:[0.05,1,0],hd:[0.25,-0.15,0],LA:[86,6,-16],RA:[86,6,16],LKp:[0,1,0],RKp:[0,1,0],RW:[6,52,-6],LW:[6,52,6],REt:[10,44,16],LEt:[10,42,-16]},
+        D:{P:[-28,13,0],up:[-0.2,0.98,0],fw:[0.98,0.2,0],LKt:[-4,34,-30],RKt:[-4,34,30],LA:[26,24,-5],RA:[26,24,5],LKp:[0,1,-1],RKp:[0,1,1],RW:[-2,69,-13],LW:[-24,82,-4],REt:[3,62,14],LEt:[-30,66,-22]}}],
+  contacts:[["D","Rfa","A","neck"],["D","Rhand","A","neck"],["D","Rfa","A","head"],["D","Lhand","A","head"],["A","Rhand","D","Rfa"],["A","Lhand","D","Rfa"]],
+  forces:[{lab:"Hands locked to the gi",col:"#d3263a",from:0.15,to:0.45,at:S=>S.A.Rw,dir:[0, -1, 0],len:22,off:8},{lab:"He works in",col:"#d3263a",from:0.45,to:0.9,at:S=>S.D.Rw,dir:[0, 1, -0.3],len:22,off:8}],
+  steps:[
+   [0, "1 \u00b7 Survival posture", "Hands crossed and relaxed."],
+   [0.35, "2 \u00b7 Gripping your lapels", "Both hands clamp onto your own collars."],
+   [0.7, "3 \u00b7 Locked to your own gi", "Your hands can no longer meet his: you can only wait for what he does."],
+   [1, "4 \u00b7 Choked", "He works his forearm in over your grips."]],
+  readout:(S,t)=>[t<0.85?"Your neck: still covered":"He has the choke",t>=0.85],
+  physics:["Relaxed hands can block both of his arms in turn; hands clamped to your own gi can\u2019t block anything."]}
 };
 const CAMS={Angle:[-1.2,.5],Side:[-1.5708,.2],Top:[-1.5708,1.45],Behind:[1.2,.55]};
 let xray=false,cam={yaw:-1.2,pitch:.5,dist:270},YOU="A",NOFORCE=false;
@@ -693,24 +986,43 @@ function sceneAt(a,t){const pA=poseAt(a.keys,"A",t),pD=poseAt(a.keys,"D",t),S={A
 function elbowInfo(J){const a=V.sub(J.Rs,J.Re),b=V.sub(J.Rw,J.Re),dev=Math.round(180-Math.acos(Math.max(-1,Math.min(1,V.dot(a,b)/(V.len(a)*V.len(b)))))*180/Math.PI);
   const u=V.dot(V.sub(J.Re,J.Rs),V.sub(J.Rw,J.Rs))/V.dot(V.sub(J.Rw,J.Rs),V.sub(J.Rw,J.Rs)),onLine=V.add(J.Rs,V.mul(V.sub(J.Rw,J.Rs),u));return{dev,up:J.Re[1]>onLine[1]}}
 function autoFloor(S){let xs=[],zs=[];for(const b of["A","D"])for(const k of JOINTS){xs.push(S[b][k][0]);zs.push(S[b][k][2])}const sn=v=>Math.round(v/20)*20;return[sn(Math.min(...xs)-40),sn(Math.max(...xs)+40),sn(Math.min(...zs)-40),sn(Math.max(...zs)+40)]}
+const MASS={torso:.30,lumbar:.14,head:.07,neck:.01,shoulders:0,hips:0,Lua:.028,Lfa:.016,Lhand:.006,Rua:.028,Rfa:.016,Rhand:.006,Lth:.10,Lsh:.045,Lft:.015,Rth:.10,Rsh:.045,Rft:.015};
+function weightOf(S,b){const J=S[b];let m=0,c=[0,0,0];for(const p of PARTS){const w=MASS[p[0]]||0;if(!w)continue;c=V.add(c,V.mul(V.lerp(J[p[1]],J[p[2]],.5),w));m+=w}c=V.mul(c,1/m);
+  const pts=[],hf=V.norm([J.fw[0],0,J.fw[2]]),hl=[-hf[2],0,hf[0]];for(const p of PARTS)for(const k of [p[1],p[2]])if(J[k][1]-p[3]<4){const r=k==='La'||k==='Ra'?[[10,4],[-5,4],[10,-4],[-5,-4]]:[[p[3]*.7,0],[-p[3]*.7,0],[0,p[3]*.7],[0,-p[3]*.7]];for(const[a,b]of r)pts.push([J[k][0]+hf[0]*a+hl[0]*b,J[k][2]+hf[2]*a+hl[2]*b])}
+  const o=b==="A"?"D":"A";let onHim=false;for(const p of PARTS){if(J[p[1]][1]<14)continue;for(const q of PARTS){const r=segClosest(J[p[1]],J[p[2]],S[o][q[1]],S[o][q[2]]);if(V.len(V.sub(r[3],r[2]))<p[3]+q[3]+2&&r[3][1]<r[2][1]-2&&Math.hypot(r[2][0]-c[0],r[2][2]-c[2])<28){onHim=true;break}}if(onHim)break}
+  const hull=hull2(pts),inside=hull.length>2&&inPoly([c[0],c[2]],hull,4);return{c,hull,inside,onHim,ok:inside||onHim}}
+function hull2(p){p=p.slice().sort((a,b)=>a[0]-b[0]||a[1]-b[1]);if(p.length<3)return p;const cr=(o,a,b)=>(a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0]),lo=[],up=[];
+  for(const q of p){while(lo.length>1&&cr(lo[lo.length-2],lo[lo.length-1],q)<=0)lo.pop();lo.push(q)}for(const q of p.slice().reverse()){while(up.length>1&&cr(up[up.length-2],up[up.length-1],q)<=0)up.pop();up.push(q)}return lo.slice(0,-1).concat(up.slice(0,-1))}
+function inPoly(pt,h,tol){let inside=false;for(let i=0,j=h.length-1;i<h.length;j=i++){const[a,b]=h[i],[c,d]=h[j];if(((b>pt[1])!==(d>pt[1]))&&pt[0]<(c-a)*(pt[1]-b)/(d-b)+a)inside=!inside}if(inside)return true;
+  for(let i=0,j=h.length-1;i<h.length;j=i++){const r=segClosest([h[i][0],0,h[i][1]],[h[j][0],0,h[j][1]],[pt[0],0,pt[1]],[pt[0],0,pt[1]]);if(V.len(V.sub(r[3],r[2]))<tol)return true}return false}
+let SHOWW=false;
 function renderScene(a,t){
   const S=sceneAt(a,t);let s="";
   const fl=(p,q)=>{const A=project(p,a),B=project(q,a);return A[2]>1&&B[2]>1?`<line x1="${A[0].toFixed(1)}" y1="${A[1].toFixed(1)}" x2="${B[0].toFixed(1)}" y2="${B[1].toFixed(1)}" stroke="rgba(29,79,158,.22)" stroke-width="1.2"/>`:""};
   const [X0,X1,Z0,Z1]=a.floor||autoFloor(S),cn=[[X0,0,Z0],[X1,0,Z0],[X1,0,Z1],[X0,0,Z1]].map(p=>project(p,a));
   s+=`<polygon points="${cn.map(p=>p[0].toFixed(1)+","+p[1].toFixed(1)).join(" ")}" fill="rgba(29,79,158,.07)" stroke="rgba(29,79,158,.35)" stroke-width="2"/>`;
   for(let x=X0;x<=X1;x+=20)s+=fl([x,0,Z0],[x,0,Z1]);for(let z=Z0;z<=Z1;z+=20)s+=fl([X0,0,z],[X1,0,z]);
+  for(const b of["A","D"])for(const p of PARTS){const m=V.lerp(S[b][p[1]],S[b][p[2]],.5),h=Math.min(S[b][p[1]][1],S[b][p[2]][1])-p[3];if(h>30)continue;
+    const A=project([S[b][p[1]][0],0,S[b][p[1]][2]],a),B=project([S[b][p[2]][0],0,S[b][p[2]][2]],a);s+=`<line x1="${A[0].toFixed(1)}" y1="${A[1].toFixed(1)}" x2="${B[0].toFixed(1)}" y2="${B[1].toFixed(1)}" stroke="rgba(20,24,33,${(.22*(1-Math.max(0,h)/30)).toFixed(3)})" stroke-width="${(p[3]*(A[3]+B[3])*1.1).toFixed(1)}" stroke-linecap="round"/>`}
+  if(SHOWW)for(const b of["A","D"]){const W=weightOf(S,b),col=PAL[b===YOU?"A":"D"].b;if(W.hull.length>2)s+=`<polygon points="${W.hull.map(q=>{const P=project([q[0],0,q[1]],a);return P[0].toFixed(1)+","+P[1].toFixed(1)}).join(" ")}" fill="${col}" fill-opacity=".18" stroke="${col}" stroke-width="2" stroke-dasharray="5 4"/>`;
+    const G=project([W.c[0],0,W.c[2]],a);s+=`<circle cx="${G[0].toFixed(1)}" cy="${G[1].toFixed(1)}" r="6" fill="${W.ok?col:"#d3263a"}" stroke="#fff" stroke-width="2"/>`}
   const prims=[];for(const b of["A","D"])for(const p of PARTS)prims.push({a:S[b][p[1]],b:S[b][p[2]],r:p[3],col:PAL[b===YOU?"A":"D"][p[5]],x:b!==YOU&&xray});
   const th=S.D.thumb;if(th)prims.push({a:S.D.Rw,b:V.add(S.D.Rw,V.mul(th,7)),r:2.6,col:PAL[YOU==="D"?"A":"D"].r,x:YOU!=="D"&&xray});
   const P=prims.map(p=>{const A=project(p.a,a),B=project(p.b,a);return{A,B,z:(A[2]+B[2])/2-p.r*.6,w:p.r*(A[3]+B[3]),col:p.col,x:p.x}}).sort((x,y)=>y.z-x.z);
   for(const p of P){const l=(w,c)=>`<line x1="${p.A[0].toFixed(1)}" y1="${p.A[1].toFixed(1)}" x2="${p.B[0].toFixed(1)}" y2="${p.B[1].toFixed(1)}" stroke="${c}" stroke-width="${w.toFixed(1)}" stroke-linecap="round"/>`;s+=p.x?`<g opacity=".32">${l(p.w+4.5,PAL.O)+l(p.w,p.col)}</g>`:l(p.w+4.5,PAL.O)+l(p.w,p.col)}
   for(const f of (NOFORCE?[]:a.forces)){const m=Math.min(1,Math.max(0,(t-f.from)/.15))*(f.to?Math.min(1,Math.max(0,(f.to-t)/.06)):1);if(m<=0)continue;const at=f.at(S),d=V.norm(f.dir),head=V.sub(at,V.mul(d,f.off)),tail=V.sub(head,V.mul(d,f.len*(.4+.6*m)));
     const H=project(head,a),T=project(tail,a);s+=`<g opacity="${Math.min(1,m*1.6)}">${arrow2(T,H,f.col,7)}<text class="svglbl" x="${(T[0]+12).toFixed(1)}" y="${(T[1]-6).toFixed(1)}">F ${f.lab.toLowerCase()}</text></g>`}
+  if(SHOWW)for(const b of["A","D"]){const W=weightOf(S,b),C=project(W.c,a),G=project([W.c[0],0,W.c[2]],a),col=W.ok?"#141821":"#d3263a";
+    s+=`<line x1="${C[0].toFixed(1)}" y1="${C[1].toFixed(1)}" x2="${G[0].toFixed(1)}" y2="${G[1].toFixed(1)}" stroke="${col}" stroke-width="2" stroke-dasharray="3 3"/><circle cx="${C[0].toFixed(1)}" cy="${C[1].toFixed(1)}" r="7" fill="#fff" stroke="${col}" stroke-width="3"/><circle cx="${C[0].toFixed(1)}" cy="${C[1].toFixed(1)}" r="2.5" fill="${col}"/>`}
   return{svg:s,S,pen:S.pen}}
 
 /* ---------- STATES ---------- */
 /* Every position has two roles: bottom (or the one in trouble) and top. Standing is symmetric.
    Canonical poses: A is always the bottom role. */
 const POSES={
+sguard:{target:[30,48,0],cam:[-1.2,.3],dist:330,
+ A:{P:[0,13,0],up:[-1,0,0],fw:[0,1,0],LA:[52,66,-12],RA:[52,66,12],LKp:[0,1,0],RKp:[0,1,0],LW:[-24,36,-12],RW:[-24,36,12],LEp:[0,-1,-1],REp:[0,-1,1]},
+ D:{P:[64,72,0],up:[-.5,.87,0],fw:[-.87,-.5,0],LA:[74,6,18],RA:[74,6,-18],LKp:[-1,0,0],RKp:[-1,0,0],LW:[30,64,13],RW:[30,64,-13],LEp:[0,-1,1],REp:[0,-1,-1]}},
 standing:{target:[29,92,0],cam:[-1.0,.2],dist:350,
  A:{P:[0,95,0],up:[0,1,0],fw:[1,0,0],LA:[-4,6,-14],RA:[8,6,14],LKp:[1,0,0],RKp:[1,0,0],RW:[40,130,8],REp:[0,-1,.4],LW:[36,120,-20],LEp:[0,-1,-.4]},
  D:{P:[58,95,0],up:[0,1,0],fw:[-1,0,0],LA:[66,6,14],RA:[52,6,-14],LKp:[-1,0,0],RKp:[-1,0,0],RW:[14,130,-8],REp:[0,-1,-.4],LW:[22,120,22],LEp:[0,-1,.4]}},
@@ -718,11 +1030,9 @@ seated:{target:[28,45,0],cam:[-1.0,.35],dist:320,
  A:{P:[0,13,0],up:[.15,.99,0],fw:[.99,-.15,0],LA:[36,6,-18],RA:[34,6,18],LKp:[0,1,0],RKp:[0,1,0],LW:[-18,8,-28],LEp:[0,0,-1],RW:[40,90,8],REp:[0,-1,.5]},
  D:{P:[58,54,0],up:[-.15,.99,0],fw:[-.99,-.15,0],LKt:[54,8,13],RKt:[54,8,-13],LA:[100,6,13],RA:[100,6,-13],RW:[22,54,-8],REp:[0,-1,-.3],LW:[30,66,24],LEp:[0,-1,.5]}},
 turtle:{target:[8,40,20],cam:[-.6,.5],dist:320,
- A:{P:[0,54,0],up:[1,-.15,0],fw:[0,-1,0],hd:[0,-.7,0],LKt:[2,8,-11],RKt:[2,8,11],LA:[-42,6,-11],RA:[-42,6,11],LEt:[20,14,-14],REt:[20,14,14],LW:[40,22,-8],RW:[40,22,8]},
+ A:{P:[-24,42,0],up:[.91,-.42,0],fw:[-.42,-.91,0],cu:[.9,-.1,0],hd:[.2,-.8,0],LKt:[2,8,-13],RKt:[2,8,13],LA:[-42,6,-11],RA:[-42,6,11],LEp:[-1,-.7,.1],REp:[-1,-.7,-.1],LW:[32,10,-6],RW:[32,10,6]},
  D:{P:[-2,48,44],up:[.1,.65,-.75],fw:[0,-.75,-.65],LKt:[-14,8,48],RKt:[10,8,48],LA:[-14,6,94],RA:[10,6,94],LKp:[0,0,-1],RKp:[0,0,-1],LW:[-6,72,-2],LEp:[0,1,1],RW:[30,48,-18],REp:[1,1,0]}},
-back:{target:[0,40,0],cam:[-.9,.35],
- A:{P:[0,13,0],up:[-.2,.98,0],fw:[.98,.2,0],LA:[86,6,-16],RA:[86,6,16],LKp:[0,1,0],RKp:[0,1,0],LW:[2,57,-8],RW:[-4,62,2],LEp:[0,-1,-.3],REp:[0,-1,.3]},
- D:{P:[-28,13,0],up:[-.25,.97,0],fw:[.97,.25,0],LKt:[-4,34,-30],RKt:[-4,34,30],LA:[26,24,-5],RA:[26,24,5],LKp:[0,1,-1],RKp:[0,1,1],RW:[6,52,-14],REp:[0,1,0],LW:[2,48,-16],LEp:[0,-1,-.5]}},
+back:{anim:"bk_survive",t:0},back_surv:{anim:"bk_survive",t:1},back_scoop:{anim:"bk_scoop",t:1},
 flat:{target:[-10,25,0],cam:[-1.1,.45],
  A:{P:[0,13,0],up:[1,0,0],fw:[0,-1,0],LA:[-92,6,-14],RA:[-92,6,14],LKp:[0,-1,0],RKp:[0,-1,0],LEt:[34,6,-24],REt:[34,6,24],LW:[48,14,-6],RW:[48,14,6]},
  D:{P:[-6,40,0],up:[1,.05,0],fw:[0,-1,0],LKt:[-26,8,-28],RKt:[-26,8,28],LA:[-70,6,-26],RA:[-70,6,26],LW:[50,16,-12],LEp:[0,1,-1],RW:[44,24,10],REp:[0,1,1]}},
@@ -738,42 +1048,51 @@ mount:{anim:"upa",t:0},cguard:{anim:"armbar_cg",t:0},side:{anim:"frames_lat",t:0
 
 /* d: danger for the bottom role / for the top role (0 safe … 5 critical) */
 const POSN={
-standing:{n:["Standing","Standing"],d:[1,1],x:50,y:7,
+sguard:{n:["Open guard, he’s standing","Standing in his open guard"],d:[1,1],x:84,y:9,
+ safe:[["Feet on his hips or thighs, knees bent: your legs are your frames.","Keep your knees moving and turn on your side as he moves; never flat.","Break his grips on your pants; grip his sleeves if you can reach."],
+       ["Posture up, weight back, out of reach of his feet.","Grip his pants at the knees or shins before you move.","Never step in between his legs without control of a knee."]]},
+standing:{n:["Standing","Standing"],d:[1,1],x:50,y:8,
  safe:[["Upright posture, hips slightly back, feet never crossed.","Win the grips: break his lapel grip, control his sleeve.","If you’re going down, breakfall; never post on a straight arm.","If you don’t win the grips, sitting to guard is a legitimate choice."],null]},
-seated:{n:["Seated, he’s kneeling","Kneeling, he’s seated"],d:[1,1],x:16,y:24,
+seated:{n:["Seated, he’s kneeling","Kneeling, he’s seated"],d:[1,1],x:16,y:19,
  safe:[["Sit on one hip, a hand posted behind, the other gripping his collar or sleeve.","Feet active, knees between you: never lie flat.","Turn on your hip to keep facing him as he moves."],
        ["Posture up, grips on his collar or knees.","Don’t lean over his legs: he pulls you into his guard.","Move around his feet, not through them."]]},
-cguard:{n:["Closed guard (bottom)","In his closed guard"],d:[1,1],x:50,y:24,
+cguard:{n:["Closed guard (bottom)","In his closed guard"],d:[1,1],x:50,y:19,
  safe:[["Break his posture: pull with your legs, control his head or collars.","Control his arms: one arm in and one out is your triangle, a posted hand is your kimura.","If he stands up, don’t hang on: switch to open guard with feet on his hips."],
        ["Posture: straight back, head up, elbows in.","Hands on his hips or belly, never pushing his chest with straight arms.","Never one arm in and one out: triangle."]]},
-oguard:{n:["Open guard (bottom)","In his open guard"],d:[1,1],x:84,y:24,
+oguard:{n:["Open guard (bottom)","In his open guard"],d:[1,1],x:84,y:19,
  safe:[["Always a foot or a knee between you: don’t let him reach your chest.","Sit up or turn on your side; never flat on your back.","Grips on his sleeves or collar to steer him."],
        ["Control first: his pants at the knees, or his hips.","Don’t put your head between his legs.","Don’t kneel still in front of his hooks: he sweeps you."]]},
-hguard:{n:["Half guard (bottom)","In his half guard"],d:[2,1],x:50,y:42,
+hguard:{n:["Half guard (bottom)","In his half guard"],d:[2,1],x:50,y:32,
  safe:[["Never flat on your back: on your side, facing him.","Knee shield: your top knee between you, frame on his neck or shoulder.","Win the underhook on the side of the trapped leg."],
        ["Flatten him: cross-face and the far-side underhook.","Hips low, weight on his chest, not on your knees.","Free your leg by pushing his knee with your other foot."]],
  kn:"Trapped leg, weight on top and a twist is the classic meniscus mechanism. If the trapped knee strains, don’t twist: ease off and recover with the knee shield."},
-side:{n:["Side control: under","Side control: on top"],d:[3,0],x:16,y:60,
- safe:[["Elbows tight to your body, turned a little toward him: never flat.","Frames: forearm against his neck or collarbone, other hand on his hip.","Don’t push with straight arms: you tire, and you hand him the arm."],
+side:{n:["Side control: under","Side control: on top"],book:"4-1",alt:[["Frames: forearm against his neck or collarbone, other hand on his hip, elbows tight.", "Stephen Whittier, Side Control Pressuring"]],d:[3,0],x:16,y:46,
+ safe:[["Outside arm hidden, glued to your body.", "Inside hand hooks his biceps before his arm gets under your head: never let him cross-face you.", "If he switches grips, follow his arm only until it passes your forehead, then cup his hip.", "Turned slightly toward him, never flat."],
        ["Cross-face and underhook, or hip control.","Chest to chest, hips low.","Position before submission."]]},
-kob:{n:["Knee on belly: under","Knee on belly: on top"],d:[3,0],x:50,y:60,
- safe:[["Frame on his knee and his hip with bent arms.","Turn toward him; don’t give him your back.","Never push his chest with straight arms: that’s his armbar."],
+kob:{n:["Knee on belly: under","Knee on belly: on top"],book:"5-2",alt:[["Turn in toward him: bent-arm frames, push his shin down and slide under his leg to half guard.", "Bernardo Faria, Knee on Belly Escape"], ["Shrimp away early, before he settles the knee, and bring your knee in.", "Lachlan Giles, Knee on Belly Escapes"]],d:[3,0],x:50,y:46,
+ safe:[["Best defense is prevention: from side control, straight leg up and knee into his hip.", "Outside arm tucked; inside hand high by your neck, elbow hidden.", "If the knee is in: roll away into the running survival posture, top forearm sealed to your thigh.", "Never push his knee or his chest with straight arms."],
        ["Shin diagonal across his belly, other foot wide for base.","Weight on the knee, not on the foot.","If he pushes with straight arms, attack that arm or go to mount."]],
  kn:"On top, the base knee works bent and loaded: if the right one complains, use the left."},
-ns:{n:["North-south: under","North-south: on top"],d:[3,0],x:84,y:60,
+ns:{n:["North-south: under","North-south: on top"],d:[3,0],x:84,y:46,
  safe:[["Elbows tight: don’t let him isolate an arm away from your body.","Frame on his hips or shoulders with bent arms.","Keep turning to face him; walk your feet to follow his hips."],
        ["Chest on his chest, hips low and heavy.","Control his arms close to his body.","Walk around his head without losing pressure."]]},
-mount:{n:["Mounted","Mount: on top"],d:[4,0],x:16,y:78,
- safe:[["Elbows in, hands protecting your neck.","Never push his chest with straight arms: armbar.","Never turn face down: you give your back.","Upa if he climbs high, elbow-knee if he sits low."],
+mount:{n:["Mounted","Mount: on top"],book:"3-2",alt:[["Classic flat defense: elbows in, hands guarding your neck, waiting to trap and roll (upa) or elbow escape.", "Gracie Combatives, lessons 1 and 12"]],d:[4,0],x:16,y:60,
+ safe:[["Get on your side at once: flat, he chooses which side to attack.", "Top forearm braced on his hip, other hand stacked on it; bottom elbow tight, in front of his knee.", "Bottom leg flat on the mat.", "Choke rule: if he grabs your collar, turn toward his attacking elbow, never away."],
        ["Knees tight to his sides, feet under his thighs.","Hands out for base when he bridges.","Climb toward his armpits before attacking."]]},
-turtle:{n:["Turtle","He’s in turtle"],d:[3,0],x:84,y:76,
- safe:[["Elbows glued to your knees, chin down, hands guarding your collar.","No space for his hooks.","Turtle is a doorway, not a place to stay: get out to guard or stand up."],
+turtle:{n:["Turtle","He’s in turtle"],book:"2-1",alt:[["With him beside you rather than on your back: roll under him or sit out to guard.", "Marcos Tinoco, 5 Ways To Recover Guard From Turtle"]],d:[3,0],x:84,y:60,
+ safe:[["Elbows inside your knees, glued to your inner thighs: no room for his underhooks.", "One hand covers your collar from inside, the other crossed and ready.", "Forehead on the mat until you commit to moving: lifting your head breaks your base.", "Not a place to stay: roll to the back survival posture."],
        ["Chest on his back, weight on him.","Seat belt before hooks.","First hook on the near side, then roll him with you."]],
  kn:"Kneeling with his weight on you is deep, loaded flexion: get out early and don’t pivot on the right knee."},
-back:{n:["Back taken","You have his back"],d:[5,0],x:44,y:92,
- safe:[["Your neck first: chin down, both hands on his choking arm.","Don’t try to clear his hooks with your hands while your neck is open.","Get your shoulders to the mat, then work out."],
+back:{n:["Back taken","You have his back"],d:[5,0],x:50,y:72,
+ safe:[["Your neck first: get to the back survival posture straight away.","Don’t try to clear his hooks with your hands while your neck is open.","Don’t rush the escape: survive first."],
        ["Seat belt: one arm over the shoulder, one under the armpit, hands joined.","Hooks inside his thighs, feet never crossed.","Chest glued to his back."]]},
-flat:{n:["Flattened, back taken","You flattened him"],d:[5,0],x:82,y:92,
+back_surv:{n:["Back survival posture","His back: he’s defending"],d:[4,0],x:20,y:88,book:"1-0",
+ safe:[["One hand on your own inside collar at the neck, the other crossed over it. Hands relaxed.","Elbows tight to your ribs: hidden, nothing to grab.","Meet his attacking hand; never chase it.","Return to this posture whenever something goes wrong."],
+       ["He has both hands on his collar: attack one side to make him move a hand.","Keep him upright against your chest; don’t let him slide down."]]},
+back_scoop:{n:["Back: the Scoop","His back: he scooped down"],d:[3,0],x:56,y:90,book:"1-2",
+ safe:[["Hands still crossed at your collar.","Head down at his chest level: his arms have no angle on your neck.","Legs bent and wide, feet planted, so he can’t rock you to either side."],
+       ["Pull him back up against your chest before he escapes.","Keep your hooks in."]]},
+flat:{n:["Flattened, back taken","You flattened him"],d:[5,0],x:84,y:76,
  safe:[["Protect your neck: hands at your collar, chin down.","Don’t reach forward: elbows tight.","Get back to your knees or onto your side."],
        ["Hips heavy on his lower back.","Keep his arms close to his body.","Work for the choke with your chest on him."]]}
 };
@@ -782,7 +1101,19 @@ flat:{n:["Flattened, back taken","You flattened him"],d:[5,0],x:82,y:92,
    end: the role the one doing it ends in. tech: key points in T. anim: animation (the one doing it is body A).
    stop: how the other one stops it. */
 const TR=[
- {id:"pull_guard",from:"standing",by:"any",to:"cguard",end:"bottom",n:"Pull guard",anim:"pull_guard",kind:"Transition",tech:"tirar_guardia",
+ {id:"sg_kneecut",from:"sguard",by:"top",to:"side",end:"top",n:"Knee cut pass",anim:"sg_kneecut",kind:"Pass",
+  stop:"Don’t let him pin a knee to the mat: keep that knee moving and frame on his shoulder. If he steps in, turn on your side toward him and get the knee shield.",kn:"Your knee lands on the mat across his thigh: let it slide, never twist on it."},
+ {id:"sg_toreando",from:"sguard",by:"top",to:"kob",end:"top",n:"Knee pull to knee on belly",anim:"sg_toreando",kind:"Pass",
+  stop:"When he pulls a knee, turn your hips to face him and bring the other knee in front; frame on his knee as it comes down."},
+ {id:"sg_stand",from:"sguard",by:"bottom",to:"standing",end:null,n:"Technical stand-up",kind:"Transition",tech:"techstand",
+  stop:"Keep the distance and break his posture as he gets up."},
+ {id:"og_stands",from:"oguard",by:"top",to:"sguard",end:"top",n:"Stands up in your guard",kind:"Transition",
+  steps:["Breaks your grips on his collar.","Posts a foot and stands, keeping his hands on your knees."],
+  stop:"Keep your feet on his hips and follow him with your knees; if he stands, stay on your side, never flat."},
+ {id:"sg_kneel",from:"sguard",by:"top",to:"oguard",end:"top",n:"Drops to his knees",kind:"Transition",
+  steps:["Drops back down to his knees in front of your guard."],
+  stop:"Feet on his hips as he comes down."},
+  {id:"pull_guard",from:"standing",by:"any",to:"cguard",end:"bottom",n:"Pull guard",anim:"pull_guard",kind:"Transition",tech:"tirar_guardia",
   stop:"You end up in his closed guard. Posture up immediately: straight back, elbows in."},
  {id:"takedown",from:"standing",by:"any",to:"side",end:"top",n:"Takedown to side control",anim:"takedown",kind:"Takedown",judo:1,
   steps:["Win the grips: sleeve and lapel.","Off-balance him before you enter (kuzushi).","Throw and follow him down to side control."],
@@ -836,7 +1167,7 @@ const TR=[
  {id:"hg_mount",from:"hguard",by:"top",to:"mount",end:"top",n:"Frees his leg to mount",kind:"Pass",
   steps:["Flattens you with a cross-face.","Pushes your knees down with his free foot and pulls his leg out.","Steps straight over into mount."],
   stop:"Keep the knee shield and the underhook; don’t let your legs get pushed flat to the mat."},
- {id:"sc_frames",from:"side",by:"bottom",to:"oguard",end:"bottom",n:"Frames, shrimp, knee in",kind:"Escape",tech:"frames_lat",anim:"frames_lat",
+ {id:"sc_frames",from:"side",by:"bottom",to:"oguard",end:"bottom",n:"Frames, shrimp, knee in",src:"Whittier, Danaher",kind:"Escape",tech:"frames_lat",anim:"frames_lat",
   stop:"Stay heavy and chest to chest; kill his frames with the cross-face and keep your hips tight to his."},
  {id:"sc_turtle",from:"side",by:"bottom",to:"turtle",end:"bottom",n:"Turn to your knees",anim:"sc_turtle",kind:"Escape",
   steps:["Frame on his hips and bridge.","Turn toward him onto your knees.","Elbows to your knees immediately."],
@@ -851,9 +1182,9 @@ const TR=[
   stop:"Keep your frames and turn toward him as he walks; keep your elbows tight."},
  {id:"sc_americana",from:"side",by:"top",to:"sub",n:"Americana",kind:"Submission",tech:"americana",
   stop:"Elbows tight to your ribs; never leave your arm bent at 90° beside your head."},
- {id:"mt_upa",from:"mount",by:"bottom",to:"cguard",end:"top",n:"Upa: bridge and roll",kind:"Escape",tech:"upa",anim:"upa",
+ {id:"mt_upa",from:"mount",by:"bottom",to:"cguard",end:"top",n:"Upa: bridge and roll",src:"Gracie Combatives L1",kind:"Escape",tech:"upa",anim:"upa",
   stop:"Don’t let him trap an arm and a foot on the same side. When he bridges, post your hands wide on the mat."},
- {id:"mt_elbowknee",from:"mount",by:"bottom",to:"hguard",end:"bottom",n:"Elbow-knee escape",kind:"Escape",tech:"codo_rodilla",anim:"codo_rodilla",
+ {id:"mt_elbowknee",from:"mount",by:"bottom",to:"hguard",end:"bottom",n:"Elbow-knee escape",src:"Gracie Combatives L12",kind:"Escape",tech:"codo_rodilla",anim:"codo_rodilla",
   stop:"Climb high toward his armpits: from low on his hips his elbow and knee can meet."},
  {id:"mt_back",from:"mount",by:"top",to:"back",end:"top",n:"Takes your back when you turn",kind:"Back take",
   steps:["You turn face down to escape.","He rises on his knees and lets you turn underneath him.","Hooks in and seat belt."],
@@ -862,7 +1193,7 @@ const TR=[
   stop:"Never push his chest with straight arms; elbows in, hands at your neck."},
  {id:"mt_choke",from:"mount",by:"top",to:"sub",n:"Cross collar choke",kind:"Submission",tech:"cruzado_mo",
   stop:"Hands at your collar, chin down; fight his first grip before the second one arrives."},
- {id:"kob_escape",from:"kob",by:"bottom",to:"oguard",end:"bottom",n:"Push the knee, recover guard",anim:"kob_escape",kind:"Escape",
+ {id:"kob_escape",from:"kob",by:"bottom",to:"oguard",end:"bottom",n:"Frames, shrimp, knee in",src:"Lachlan Giles",anim:"kob_escape",kind:"Escape",
   steps:["Frame on his knee and hip with bent arms.","Turn toward him and shrimp your hips away from the knee.","Slide your bottom knee into the gap: guard."],
   stop:"Keep your weight on the knee and switch to mount as soon as he frames."},
  {id:"kob_mount",from:"kob",by:"top",to:"mount",end:"top",n:"Slides to mount",kind:"Transition",
@@ -893,8 +1224,29 @@ const TR=[
  {id:"tt_clock",from:"turtle",by:"top",to:"sub",n:"Clock choke",kind:"Submission",
   steps:["Deep grip in your collar from the side, chest on your back.","Walks around your head like the hand of a clock."],
   stop:"Hands guarding your collar, chin down; get out of turtle."},
- {id:"bk_escape",from:"back",by:"bottom",to:"cguard",end:"top",n:"Back escape",anim:"bk_escape",kind:"Escape",tech:"back_escape",
+ {id:"bk_escape",from:"back_scoop",by:"bottom",to:"cguard",end:"top",n:"Back escape",anim:"bk_escape",kind:"Escape",tech:"back_escape",
   stop:"Keep your chest glued to his back and your hooks in; follow him if he slides down."},
+ {id:"bk_survive",from:"back",by:"bottom",to:"back_surv",end:"bottom",n:"Back survival posture",kind:"Survival",anim:"bk_survive",book:"1-0",
+  stop:"Attack the neck before both hands get there; once they’re crossed at the collar, work one side to make him move a hand."},
+ {id:"bk_handfight",from:"back_surv",by:"top",to:"back_surv",end:"top",n:"Attacks your collar",kind:"Attack",anim:"bk_handfight",book:"1-1",
+  stop:"Meet each attacking hand with the hand on that side, without reaching, and go straight back to the posture. He can only use one arm at a time."},
+ {id:"bk_scoop",from:"back_surv",by:"bottom",to:"back_scoop",end:"bottom",n:"The Scoop",kind:"Survival",anim:"bk_scoop",book:"1-2",
+  stop:"Keep him tight against your chest and pull him back up before his head drops below your chest."},
+ {id:"bk_pullup",from:"back_scoop",by:"top",to:"back_surv",end:"top",n:"Pulls you back up",kind:"Transition",
+  steps:["Grips your collar or armpits and pulls you back up his chest.","Rocks you to one side to get his angle back."],
+  stop:"Keep your weight sinking and your feet wide; don’t let him rock you to either side."},
+ {id:"mk_grabhook",from:"back_surv",by:"bottom",to:"sub",n:"Grabbing his hook",kind:"Mistake",anim:"mk_grabhook",book:"1-3",
+  stop:"Leave his hooks alone while he controls your neck. Keep both hands at your collar; the hooks come off later, in the escape."},
+ {id:"mk_bridge",from:"back_surv",by:"bottom",to:"sub",n:"Bridging back into him",kind:"Mistake",anim:"mk_bridge",book:"1-3",
+  stop:"Sink away from his chest instead: the Scoop takes your neck down out of his reach without opening your hands."},
+ {id:"mk_armpull",from:"back_surv",by:"bottom",to:"sub",n:"Pulling his arm off",kind:"Mistake",anim:"mk_armpull",book:"1-3",
+  stop:"Don’t rely on strength. Keep both hands on your collar, meet his hands one at a time, and scoop down."},
+ {id:"mk_wrongside",from:"back_surv",by:"bottom",to:"sub",n:"Falling to the side",kind:"Mistake",anim:"mk_wrongside",book:"1-3",
+  stop:"Don’t go to the side while he controls your neck. Stay square in the survival posture and scoop down first."},
+ {id:"mk_earblock",from:"back_surv",by:"bottom",to:"sub",n:"The ear block",kind:"Mistake",anim:"mk_earblock",book:"1-3",
+  stop:"Keep both elbows tight to your ribs; cover your collar with crossed hands instead of a hand behind your head."},
+ {id:"mk_rigid",from:"back_surv",by:"bottom",to:"sub",n:"Gripping your own lapels",kind:"Mistake",anim:"mk_rigid",book:"1-3",
+  stop:"Keep your hands relaxed on your collar so they can move to meet each of his attacks."},
  {id:"bk_rnc",from:"back",by:"top",to:"sub",n:"Rear naked choke",kind:"Submission",tech:"rnc",
   stop:"Chin down and both hands on his choking arm before anything else."},
  {id:"bk_bow",from:"back",by:"top",to:"sub",n:"Bow and arrow choke",kind:"Submission",tech:"bow_arrow",
@@ -909,7 +1261,36 @@ const TR=[
   steps:["Hands on his choking arm.","Turn onto your side, your back against his chest.","From there, work the back escape."],
   stop:"Keep him flat: hips heavy and don’t let his shoulder turn under you."},
  {id:"fl_rnc",from:"flat",by:"top",to:"sub",n:"Rear naked choke",kind:"Submission",tech:"rnc",
-  stop:"Hands on his choking arm, chin down, elbows tight."}
+  stop:"Hands on his choking arm, chin down, elbows tight."},
+ {"id": "tt_surv", "from": "turtle", "by": "bottom", "to": "turtle", "end": "bottom", "n": "Build the all-fours shell", "anim":"tt_surv","kind": "Survival", "book": "2-2", "steps": ["Brace on one arm and slide the other elbow inside his knee.", "Slide the second elbow along the mat inside his other knee.", "Hands to your collar, forehead to the mat: his weight now falls forward onto your shell."], "stop": "Don’t push up off the mat to make space: that is what opens your armpits."},
+ {"id": "tt_roll", "from": "turtle", "by": "bottom", "to": "back_surv", "end": "bottom", "n": "Roll to back survival", "kind": "Survival", "book": "2-4", "steps": ["Post one leg out wide and drop the opposite shoulder to the mat; switch your hands to the other side.", "Drive off the posted leg and put your weight onto his leg.", "Elbows tight, swing over to the posted side and sit into the back survival posture, then the Scoop."], "stop": "Don’t drive back into him: that plays his game instead of building your posture."},
+ {"id": "mk_tt_base", "from": "turtle", "by": "bottom", "to": "back", "end": "bottom", "n": "Basing your arms out", "kind": "Mistake", "book": "2-5", "steps": ["You push off the mat with straight arms to relieve the pressure.", "Your armpits open: he gets double underhooks or an over-under grip and owns your back."], "stop": "Elbows on your thighs, weight on your forearms."},
+ {"id": "mk_tt_arm", "from": "turtle", "by": "bottom", "to": "sub", "n": "Grabbing his arm to throw him", "kind": "Mistake", "book": "2-5", "steps": ["You reach for his arm to pull him over your head.", "Your elbow leaves your body: he drops his weight or rolls through and chokes you."], "stop": "Elbows stay tight. The way out is the roll to back survival."},
+ {"id": "mk_tt_hook", "from": "turtle", "by": "bottom", "to": "sub", "n": "Grabbing his hook", "kind": "Mistake", "book": "2-5", "steps": ["Your hand leaves your neck to pull his foot off.", "The choke is open."], "stop": "Hands stay at your collar; deal with hooks using your body (the Scoop), not your hand."},
+ {"id": "mk_tt_flat", "from": "turtle", "by": "bottom", "to": "flat", "end": "bottom", "n": "Getting flattened", "kind": "Mistake", "book": "2-5", "steps": ["Elbows away from your thighs, head high: it feels like space.", "He opens his knees and drives his hips forward and down until you are flat on your belly."], "stop": "Elbows to thighs and forehead down: the shell carries his weight."},
+ {"id": "mt_surv", "from": "mount", "by": "bottom", "to": "mount", "end": "bottom", "n": "Mount survival posture", "anim":"mt_surv","kind": "Survival", "book": "3-2", "steps": ["Push off one foot, lift your hips and shrimp slightly so you face to one side.", "Drop that side fully to the mat; top forearm braced on his hip, other hand stacked on it.", "Bottom elbow tight in front of his knee, bottom leg flat: he sits high on your hip and feels unstable."], "stop": "Do it the moment he arrives: once he settles his weight it is much harder."},
+ {"id": "mt_chokerule", "from": "mount", "by": "bottom", "to": "mount", "end": "bottom", "n": "The choke rule", "kind": "Survival", "book": "3-3", "steps": ["He grabs your exposed top collar: one hand is allowed, never two.", "Turn to face his attacking elbow.", "The choke opens and the pressure goes; your bottom collar stays hidden."], "stop": "Never turn away from his elbow."},
+ {"id": "mt_seated", "from": "mount", "by": "bottom", "to": "mount", "end": "bottom", "n": "Survive his seated mount", "kind": "Survival", "book": "3-5", "steps": ["Keep your side posture as he sits up.", "Elbow and forearm block from his hip down to his knee.", "Bottom hand comes up by your head against chokes; top elbow stays closed against the armlock."], "stop": "Keep the block on his hip and knee the whole time he moves."},
+ {"id": "mk_mt_turn", "from": "mount", "by": "bottom", "to": "sub", "n": "Turning away from his choking elbow", "kind": "Mistake", "book": "3-4", "steps": ["Flat under his cross-collar grip, you panic and roll away from his elbow.", "You choke yourself and he blocks your way back."], "stop": "Turn toward his attacking elbow."},
+ {"id": "mk_mt_push", "from": "mount", "by": "bottom", "to": "sub", "n": "Pushing with straight arms", "kind": "Mistake", "book": "3-6", "steps": ["Arms out to push his chest away.", "Easy armbar, nothing stops him climbing to high mount, you carry his weight, and flat he picks his side."], "stop": "Get on your side with the forearm block on his hip."},
+ {"id": "mk_mt_hug", "from": "mount", "by": "bottom", "to": "sub", "n": "Double-underhook hug", "kind": "Mistake", "book": "3-6", "steps": ["You hug him to hide your neck.", "Both arms are exposed to armlocks, he climbs high and drives his hips into your diaphragm. Exhausting."], "stop": "Side posture and forearm block instead of hugging."},
+ {"id": "mk_mt_knees", "from": "mount", "by": "bottom", "to": "sub", "n": "Pushing his knees with both hands", "kind": "Mistake", "book": "3-6", "steps": ["You push both his knees to start an elbow escape.", "Easy to stop, and with both hands away from your neck he chokes you."], "stop": "One hand always protects your neck."},
+ {"id": "mk_mt_lapels", "from": "mount", "by": "bottom", "to": "mount", "end": "bottom", "n": "Locking your own lapels", "kind": "Mistake", "book": "3-6", "steps": ["Arms crossed, gripping your own lapels to stall.", "You are tied to your own gi, waiting for whatever he decides."], "stop": "Keep your hands free to block his hip and meet his grips."},
+ {"id": "sc_xblock", "from": "side", "by": "bottom", "to": "side", "end": "bottom", "n": "Block the cross-face", "kind": "Survival", "book": "4-1", "steps": ["Outside arm tucked and hidden.", "Inside hand hooks his biceps completely before his arm gets under your head.", "Without the cross-face he cannot turn your head away or close that side."], "stop": "If he gets the cross-face he steers your head, and with it the fight."},
+ {"id": "sc_release", "from": "side", "by": "bottom", "to": "side", "end": "bottom", "n": "Release the hand to his hip", "kind": "Survival", "book": "4-2", "steps": ["He changes to an over-the-shoulder grip with a hip block.", "Follow his biceps only until his hand passes above your forehead.", "Then let go and cup his hip with that hand, an L brace that keeps his weight off you. If he returns to the cross-face, go back to his biceps."], "stop": "Chasing his arm ends with your arm across your own face or in an armbar."},
+ {"id": "sc_kesa", "from": "side", "by": "bottom", "to": "side", "end": "bottom", "n": "He switches to kesa gatame", "kind": "Survival", "book": "4-3", "steps": ["He sits beside you facing your head, arm around your neck, trying to trap your near arm.", "Use his momentum to drive your near elbow to his hip, hand open against chokes.", "Outside arm stays tucked against your body."], "stop": "Don’t push his biceps: your elbow opens and he dominates your whole near side."},
+ {"id": "sc_rkesa", "from": "side", "by": "bottom", "to": "side", "end": "bottom", "n": "He switches to reverse kesa", "kind": "Survival", "book": "4-4", "steps": ["He swings to face your legs: drop the cross-face block and dig your near elbow into his side.", "Block his hips with that forearm while he switches his legs.", "Face him slightly and bring the near elbow to the mat so he cannot isolate it; outside hand tight, under him."], "stop": "Never let your near elbow be pulled away from your body."},
+ {"id": "sc_leg", "from": "side", "by": "bottom", "to": "side", "end": "bottom", "n": "Straight-leg prevention", "kind": "Survival", "book": "5-2", "steps": ["You feel him getting ready to step to knee on belly.", "Kick your near leg straight up and drive that knee into his hip.", "The harder he pushes for the knee, the deeper your knee goes between his hip and thigh."], "stop": "Combine it with the cross-face block: elbow driving in, leg pressing."},
+ {"id": "mk_sc_xface", "from": "side", "by": "bottom", "to": "sub", "n": "Waiting under his cross-face", "kind": "Mistake", "book": "4-5", "steps": ["You let him cross-face you with his underhook and wait.", "He turns your head away, closes one side of escape and chains submissions or better positions."], "stop": "Never let him cross-face you: inside hand on his biceps."},
+ {"id": "mk_sc_roll", "from": "side", "by": "bottom", "to": "sub", "n": "Grabbing over his shoulder to roll him", "kind": "Mistake", "book": "4-5", "steps": ["You grab over his shoulder, inside or outside, and bridge to roll him over you.", "It is easy to read: he drops his base back, posts his free hand and takes your exposed arm."], "stop": "From the bottom, the leverage point is his head, not his shoulder."},
+ {"id": "mk_sc_clasp", "from": "side", "by": "bottom", "to": "sub", "n": "Clasping your hands across his back", "kind": "Mistake", "book": "4-5", "steps": ["Worried about your outside arm, you hug across his back and lock your hands.", "Your whole near side opens: he cross-faces you and dominates your inside arm."], "stop": "Inside hand blocks the cross-face, outside arm stays tucked."},
+ {"id": "mk_sc_uhook", "from": "side", "by": "bottom", "to": "sub", "n": "Outside underhook without the block", "kind": "Mistake", "book": "4-5", "steps": ["You underhook his far arm to slide out, without blocking the cross-face.", "He rolls toward your head into an over-the-shoulder grip for the kimura or armbar, or chokes you while both your arms are away from your neck."], "stop": "Block the cross-face first; protect your neck."},
+ {"id": "mk_sc_cross", "from": "side", "by": "bottom", "to": "kob", "end": "bottom", "n": "Only crossing your legs", "kind": "Mistake", "book": "5-3", "steps": ["You cross your inside leg over the outside one to stop his knee.", "Without the cross-face block and a knee in his hip, he has room to step to knee on belly."], "stop": "Straight leg up, knee into his hip."},
+ {"id": "kb_run", "from": "kob", "by": "bottom", "to": "kob", "end": "bottom", "n": "Running survival posture", "anim":"kb_run","kind": "Survival", "book": "5-4", "steps": ["Outside arm tucked; inside hand high, elbow hidden.", "Small bridge and roll away from him.", "Bring your top elbow over then under his knee to block it, and keep that elbow closed.", "On your side, scissor your top leg over the bottom one and on toward your head; bottom leg stays as base.", "Seal your top forearm to your top thigh, top hand at your neck, bottom elbow tucked."], "stop": "Close every gap as you roll: an open elbow or a top leg left behind gives him your back."},
+ {"id": "mk_kb_stiff", "from": "kob", "by": "bottom", "to": "sub", "n": "Stiff arms", "kind": "Mistake", "book": "5-6", "steps": ["You push him away with both arms straight.", "He postures back, takes a cross-collar grip, and your arms and neck are open to submissions."], "stop": "Elbows in; roll to the running survival posture."},
+ {"id": "mk_kb_knee", "from": "kob", "by": "bottom", "to": "sub", "n": "Pushing his knee", "kind": "Mistake", "book": "5-6", "steps": ["The pressure makes you push the knee off your belly.", "Your elbow opens: he traps your triceps for the spinning armbar, straight armlock or kimura."], "stop": "Keep your elbows closed and change the angle by rolling away."},
+ {"id": "mk_kb_grab", "from": "kob", "by": "bottom", "to": "sub", "n": "Grabbing his leg and pushing", "kind": "Mistake", "book": "5-6", "steps": ["You grab his posted leg or belt with one hand and straight-arm him back with the other.", "Your elbows leave your body: triangles and armlocks."], "stop": "Don’t grab his leg; keep your elbows tight."},
+ {"id": "mk_kb_open", "from": "kob", "by": "bottom", "to": "back", "end": "bottom", "n": "Rolling away with gaps open", "kind": "Mistake", "book": "5-5", "steps": ["You roll away with your top elbow open and your top leg left behind.", "He grabs your collar over-and-under and steps over your hip to take your back, choke already in."], "stop": "Seal forearm to thigh, protect your neck, use the top leg as a barrier."}
 ];
 
 /* ---------- SIMULATOR ---------- */
@@ -935,7 +1316,7 @@ function xfSpec(s,th,T){const o={};for(const k in s){const v=s[k];o[k]=PTK[k]?V.
 function specDiff(a,b){let d=0;for(const k of["P","LW","RW","LA","RA"])if(a[k]&&b[k])d+=V.len(V.sub(a[k],b[k]));return d}
 function buildPlay(a0,start,you){
   const k0=a0.keys[0],th=heading(start[you])-heading(k0[you]),r=rotY(k0[you].P,th),T=[start[you].P[0]-r[0],0,start[you].P[2]-r[2]];
-  const keys=a0.keys.map(k=>({t:k.t,A:xfSpec(k.A,th,T),D:xfSpec(k.D,th,T)}));
+  const keys=a0.keys.map(k=>({t:k.t,stop:k.stop,A:xfSpec(k.A,th,T),D:xfSpec(k.D,th,T)}));
   const diff=specDiff(start.A,keys[0].A)+specDiff(start.D,keys[0].D),L=diff>3?.12:0,m=t=>L+t*(1-L);
   const out=Object.assign({},a0,{keys:(L?[{t:0,A:start.A,D:start.D}]:[]).concat(keys.map(k=>Object.assign(k,{t:m(k.t)}))),
     pins:(a0.pins||[]).map(p=>[p[0],p[1],m(p[2]),m(p[3]),p[4]]),
@@ -960,7 +1341,7 @@ function goBack(){if(play){play=null;setPlay(false);renderSide();draw();return}
   const h=hist.pop();if(!h){location.hash="map";return}cur={pos:h.pos,role:h.role,src:h.src,you:h.you};
   [cam.yaw,cam.pitch,cam.dist]=h.cam;camTarget=h.cam[3];renderSide();draw()}
 function movesFor(pos,role){const mine=[],his=[];for(const tr of TR){if(tr.from!==pos)continue;if(tr.by==="any"){mine.push(tr);his.push(tr)}else(tr.by===role?mine:his).push(tr)}return{mine,his}}
-function dest(tr,me){if(tr.to==="sub")return{sub:1,win:me};if(tr.to==="standing")return{pos:"standing",role:"bottom"};return{pos:tr.to,role:me?tr.end:(tr.end==="top"?"bottom":"top")}}
+function dest(tr,me){if(tr.to==="sub")return{sub:1,win:tr.kind==="Mistake"?!me:me};if(tr.to==="standing")return{pos:"standing",role:"bottom"};return{pos:tr.to,role:me?tr.end:(tr.end==="top"?"bottom":"top")}}
 function destLabel(d){return d.sub?(d.win?"You submit him":"He submits you"):stName(d.pos,d.role)}
 function destCol(d){return d.sub?(d.win?DCOL[0]:DCOL[5]):DCOL[danger(d.pos,d.role)]}
 
@@ -993,28 +1374,29 @@ function setPlay(p){anPlay=p;anLast=0;cancelAnimationFrame(anRaf);const b=$("#an
 /* ---------- SIDE PANEL ---------- */
 const knTag=r=>r?`<span class="tag k${r}">${r===2?"High knee load":"Knee load"}</span>`:"";
 function mvBtn(tr,me){const d=dest(tr,me),T0=tr.tech&&T[tr.tech];
-  return`<button class="mv" data-tr="${tr.id}" data-me="${me?1:0}" style="--dc:${destCol(d)}"><span class="mvn">${esc(tr.n)}${tr.anim?' <span class="tag s2">3D</span>':""}${ST.seen[tr.id]?' <span class="seen" title="Seen">✓</span>':""}</span><span class="mvd">${esc(tr.kind)} → <b>${esc(destLabel(d))}</b></span>${me&&T0?knTag(T0.r):""}</button>`}
+  return`<button class="mv" data-tr="${tr.id}" data-me="${me?1:0}" style="--dc:${destCol(d)}"><span class="mvn">${esc(tr.n)}${tr.anim?' <span class="tag s2">3D</span>':""}${tr.book?` <span class="tag book">Book ${esc(tr.book)}</span>`:""}${tr.src?` <span class="tag alt">Alt</span>`:""}${ST.seen[tr.id]?' <span class="seen" title="Seen">✓</span>':""}</span><span class="mvd">${esc(tr.kind)} → <b>${esc(destLabel(d))}</b></span>${me&&T0?knTag(T0.r):""}</button>`}
 function renderSide(){const box=$("#side");if(!cur)return;
   const P=POSN[cur.pos],dg=danger(cur.pos,cur.role);
   $("#stateTitle").innerHTML=`<b>${esc(stName(cur.pos,cur.role))}</b> <span class="dchip" style="--d:${DCOL[dg]}">${DLAB[dg]}</span>`;
   if(play){renderTr();return}
-  const {mine,his}=movesFor(cur.pos,cur.role),safe=P.safe[ri(cur.role)]||P.safe[0];
+  const {mine,his}=movesFor(cur.pos,cur.role),safe=P.safe[ri(cur.role)]||P.safe[0],good=mine.filter(t=>t.kind!=="Mistake").sort((x,y)=>(x.src?2:x.book?0:1)-(y.src?2:y.book?0:1)),bad=mine.filter(t=>t.kind==="Mistake");
   box.innerHTML=`<h2>${esc(stName(cur.pos,cur.role))}</h2>
-   <div class="label">Stay safe here</div><ul class="clean">${safe.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>
+   <div class="label">Stay safe here</div>${P.book&&ri(cur.role)===0?`<p class="lead" style="margin:0 0 6px">Jiu-Jitsu University (Saulo Ribeiro), section ${esc(P.book)}</p>`:""}<ul class="clean">${safe.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>${P.alt&&ri(cur.role)===0?`<div class="label">Other schools</div><ul class="clean">${P.alt.map(x=>`<li>${esc(x[0])} <span class="tag alt">${esc(x[1])}</span></li>`).join("")}</ul>`:""}
    ${P.kn?`<div class="note">${esc(P.kn)}</div>`:""}
-   <div class="label">Your moves</div><div class="mvs">${mine.length?mine.map(t=>mvBtn(t,true)).join(""):'<p class="lead">Nothing mapped yet from here.</p>'}</div>
+   <div class="label">Your moves</div><div class="mvs">${good.length?good.map(t=>mvBtn(t,true)).join(""):'<p class="lead">Nothing mapped yet from here.</p>'}</div>
+   ${bad.length?`<div class="label">Mistakes to avoid</div><p class="lead" style="margin:0 0 8px">What white belts do here, and where it takes you.</p><div class="mvs">${bad.map(t=>mvBtn(t,true)).join("")}</div>`:""}
    <div class="label">His moves</div><div class="mvs">${his.length?his.map(t=>mvBtn(t,false)).join(""):'<p class="lead">Nothing mapped yet from here.</p>'}</div>`;
   box.querySelectorAll("[data-tr]").forEach(b=>b.onclick=()=>startTr(b.dataset.tr,b.dataset.me==="1"))}
 function trSteps(tr,me){const T0=tr.tech&&T[tr.tech];return tr.steps||(T0?T0.k:[])}
 function renderTr(){const box=$("#side"),{tr,me,d}=play,T0=tr.tech&&T[tr.tech],a=play.a;
-  const who=me?"Your move":"His move",steps=trSteps(tr,me);
+  const who=tr.kind==="Mistake"?"Mistake":me?"Your move":"His move",steps=trSteps(tr,me);
   const stepsHTML=a?`<div class="steps one" id="trSteps">${a.steps.map((s,i)=>`<button class="step" data-sti="${i}"><b>${esc(s[1])}</b>${esc(s[2])}</button>`).join("")}</div>`
     :`<ol class="clean">${steps.map(x=>`<li>${esc(x)}</li>`).join("")}</ol>`;
-  const stop=`<div class="note stop"><b>${me?"How he stops it":"How to stop it"}</b><br>${esc(tr.stop||"")}</div>`;
+  const mis=tr.kind==="Mistake",stop=`<div class="note stop"><b>${mis?"Do this instead":me?"How he stops it":"How to stop it"}</b><br>${esc(tr.stop||"")}</div>`;
   let judo="";if(tr.judo){judo=me?`<div class="label">Throws that work for BJJ</div>${JU.map(j=>`<details class="tech"><summary><b>${esc(j.n)}</b>${knTag(j.r)}</summary><div class="body"><ol class="clean">${j.k.map(x=>`<li>${esc(x)}</li>`).join("")}</ol><p>${esc(j.bjj)}</p>${j.rn?`<div class="note">${esc(j.rn)}</div>`:""}</div></details>`).join("")}`
       :`<div class="label">Defending takedowns</div>${DEF.map(x=>`<details class="tech"><summary><b>${esc(x[0])}</b></summary><div class="body">${esc(x[1])}</div></details>`).join("")}`}
   box.innerHTML=`<button class="link" id="trCancel">← Back to ${esc(stName(cur.pos,cur.role))}</button>
-   <h2>${esc(tr.n)}</h2><p class="lead" style="margin-bottom:6px">${who} · ${esc(tr.kind)} → <b style="color:${destCol(d)}">${esc(destLabel(d))}</b></p>
+   <h2>${esc(tr.n)}</h2>${tr.book?`<p class="lead" style="margin:0 0 4px">Jiu-Jitsu University (Saulo Ribeiro), section ${esc(tr.book)}</p>`:""}${tr.src?`<p class="lead" style="margin:0 0 4px">Alternative to the book, as taught by ${esc(tr.src)}</p>`:""}<p class="lead" style="margin-bottom:6px">${who} · ${esc(tr.kind)} → <b style="color:${destCol(d)}">${esc(destLabel(d))}</b></p>
    ${me?"":stop}
    ${a?"":`<div class="note">Animation pending: we’ll add it. For now, the steps.</div>`}
    <div class="label">${me?"Step by step":"How he does it (written from his side)"}</div>${stepsHTML}
@@ -1068,6 +1450,7 @@ $("#anPlay").onclick=()=>setPlay(!anPlay);
 $("#anRange").oninput=e=>{if(!play)return;setPlay(false);play.t=+e.target.value/1000;play.camSet=1;draw();if(play.t>=.999){play.done=true;renderActions()}};
 $("#viewReset").onclick=()=>{const a=play&&play.a?play.a:cur.src.a;[cam.yaw,cam.pitch]=a.cam;cam.dist=a.dist||270;camTarget=a.target.slice();draw()};
 $("#xrayBtn").onclick=()=>{xray=!xray;draw()};
+$("#wBtn").onclick=()=>{SHOWW=!SHOWW;$("#wBtn").classList.toggle("on",SHOWW);$("#wBtn").setAttribute("aria-pressed",SHOWW);$("#wLegend").hidden=!SHOWW;draw()};
 $("#backBtn").onclick=goBack;
 document.querySelectorAll("#roleSeg button").forEach(b=>b.onclick=()=>{role0=b.dataset.r;document.querySelectorAll("#roleSeg button").forEach(x=>x.setAttribute("aria-pressed",x===b));renderMap()});
 {const svg=$("#svgRoot");let drag=null;
