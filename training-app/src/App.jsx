@@ -1188,7 +1188,7 @@ const NUTRITION = {
 // Gasto de referencia 2.750 kcal (Katch-McArdle sobre 70,8 kg de magra = 1.900
 // de basal, por 7 sesiones semanales). NO es el 2.600 que decía el plan viejo,
 // que estaba infraestimado. Sigue siendo una ESTIMACIÓN: la que manda es la
-// regla de corrección de la pestaña Seguimiento.
+// regla de corrección de la subpestaña Seguimiento (🎒 Sin gimnasio).
 //
 // El extra entra por carbohidrato + fruta + aceite, NUNCA proteína: ya estás en
 // 2,25 g/kg de peso (2,90 g/kg de magra), por encima de la meseta. Además el
@@ -3481,7 +3481,7 @@ function NutritionTab({ weekIdx }) {
             <span style={{ color: '#94a3b8', fontSize: 12 }}>+{add.oilMl}ml</span>
           </div>
           <div style={{ color: '#64748b', fontSize: 12, marginTop: 6 }}>
-            Estimación de partida sobre un gasto supuesto de 2.750 kcal. Lo que manda es la regla de corrección de la pestaña <b>📈 Seguimiento</b>: objetivo 0,45–0,55 kg/semana de media semanal. Dos semanas por encima de 0,65 → +150 kcal/día. Dos por debajo de 0,25 → −150 kcal/día.
+            Estimación de partida sobre un gasto supuesto de 2.750 kcal. Lo que manda es la regla de corrección de <b>🎒 Sin gimnasio → 📈 Seguimiento</b>: objetivo 0,45–0,55 kg/semana de media semanal. Dos semanas por encima de 0,65 → +150 kcal/día. Dos por debajo de 0,25 → −150 kcal/día.
           </div>
         </div>
       )}
@@ -3582,6 +3582,53 @@ function loadLabs() {
 }
 function saveLabs(o) {
   try { localStorage.setItem('ta_labs', JSON.stringify(o)); } catch {}
+}
+
+// ─── PESO DESDE LA APP SALUD, VÍA ATAJOS ─────────────────────────────────────
+// Salud no se puede leer desde una web: HealthKit solo existe para apps nativas
+// instaladas en el iPhone, y Safari no tiene ninguna API para llegar a él. El
+// puente es un Atajo que lee la muestra de peso y abre la app con el valor en la
+// URL:  .../#peso=84,3&fecha=2026-12-13   (también vale ?peso= y cintura=).
+// Se lee una sola vez al cargar, se escribe en ta_track y se limpia la URL para
+// que recargar no lo vuelva a meter. Las instrucciones del atajo están en la
+// pestaña Seguimiento.
+function readHealthParam() {
+  try {
+    if (typeof window === 'undefined' || !window.location) return null;
+    const raw = (window.location.hash || '').replace(/^#/, '')
+             || (window.location.search || '').replace(/^\?/, '');
+    if (!raw) return null;
+    const q = new URLSearchParams(raw);
+    const rawW = q.get('peso') || q.get('weight');
+    if (!rawW) return null;
+    const w = parseFloat(String(rawW).replace(',', '.'));
+    if (!w || w < 40 || w > 200) return null;
+    const d = q.get('fecha') || q.get('date') || new Date().toISOString().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return null;
+    const rawC = q.get('cintura') || q.get('waist');
+    const c = rawC ? parseFloat(String(rawC).replace(',', '.')) : null;
+    return { date: d, weight: Math.round(w * 10) / 10, waist: (c && c > 40 && c < 200) ? c : null };
+  } catch { return null; }
+}
+
+// Un registro por día: si ya había uno de esa fecha, se actualiza el peso y se
+// conserva lo que el atajo no sabe (cintura escrita a mano y el estado del pelo).
+function ingestHealthWeight() {
+  const sample = readHealthParam();
+  if (!sample) return null;
+  const rows = loadTrack();
+  const prev = rows.find(r => r.date === sample.date);
+  const next = [...rows.filter(r => r.date !== sample.date), {
+    date: sample.date,
+    weight: sample.weight,
+    waist: sample.waist !== null ? sample.waist : (prev ? prev.waist : null),
+    hair: prev ? prev.hair : 'igual',
+    src: 'salud',
+  }];
+  next.sort((a, b) => a.date < b.date ? -1 : 1);
+  saveTrack(next);
+  try { window.history.replaceState(null, '', window.location.pathname); } catch {}
+  return sample;
 }
 
 const LAB_PANEL = [
@@ -3759,6 +3806,35 @@ function TrackingTab() {
         }}>Guardar semana</button>
       </div>
 
+      {/* Entrada automática desde Salud */}
+      <div style={{
+        background:'#0f172a', border:'1px solid #334155', borderRadius:10,
+        padding:'12px 14px', marginBottom:16, color:'#94a3b8', fontSize:12.5, lineHeight:1.7
+      }}>
+        <div style={{ color:'#f8fafc', fontWeight:700, marginBottom:6, fontSize:13 }}>
+          ⌚ Que el peso lo meta Salud, no tú
+        </div>
+        Salud no se puede leer desde una web —HealthKit solo existe para apps nativas—, así que el puente es un
+        atajo del iPhone que abre esta app con el peso en la dirección. La app lo guarda sola y avisa arriba.<br/><br/>
+        <b style={{ color:'#e2e8f0' }}>El atajo, una vez:</b><br/>
+        1. Atajos → nuevo atajo → <b style={{ color:'#e2e8f0' }}>Buscar muestras de salud</b>: tipo
+        <b style={{ color:'#e2e8f0' }}> Peso</b>, ordenar por fecha de inicio descendente, límite 1.<br/>
+        2. <b style={{ color:'#e2e8f0' }}>Obtener detalles de muestras de salud</b> → <b style={{ color:'#e2e8f0' }}>Valor</b>.<br/>
+        3. <b style={{ color:'#e2e8f0' }}>Formatear fecha</b> → personalizado <b style={{ color:'#e2e8f0' }}>aaaa-MM-dd</b>.<br/>
+        4. <b style={{ color:'#e2e8f0' }}>Texto</b>:<br/>
+        <code style={{
+          display:'block', background:'#020617', border:'1px solid #1e293b', borderRadius:6,
+          padding:'8px 10px', margin:'6px 0', color:'#7dd3fc', fontSize:11.5, overflowX:'auto'
+        }}>https://bullville-m1.vercel.app/#peso=[Valor]&amp;fecha=[Fecha]</code>
+        5. <b style={{ color:'#e2e8f0' }}>Abrir URL</b> con ese texto. Para que vaya solo: Automatización → Hora
+        del día → ejecutar inmediatamente.<br/><br/>
+        Acepta coma o punto decimal, y <code style={{ color:'#7dd3fc' }}>&amp;cintura=94</code> si algún día la
+        mides. Un registro por fecha: si repites el mismo día, se actualiza el peso y se respeta lo que escribiste
+        a mano. <b style={{ color:'#e2e8f0' }}>La analítica y la caída de pelo siguen siendo manuales</b>: eso no
+        está en Salud. Los nombres exactos de las acciones cambian según la versión de iOS, así que si alguna no
+        se llama igual, busca la equivalente.
+      </div>
+
       {/* Historial */}
       {sorted.length > 0 && (
         <div style={{ marginBottom:16 }}>
@@ -3774,7 +3850,9 @@ function TrackingTab() {
                 display:'flex', alignItems:'center', gap:10,
                 padding:'10px 14px', background:'#1e293b', borderRadius:8, marginBottom:5
               }}>
-                <span style={{ color:'#64748b', fontSize:12, minWidth:78 }}>{r.date}</span>
+                <span style={{ color:'#64748b', fontSize:12, minWidth:78 }}>
+                  {r.date}{r.src === 'salud' ? ' ⌚' : ''}
+                </span>
                 <span style={{ color:'#f8fafc', fontSize:14, fontWeight:600, minWidth:60 }}>{r.weight.toFixed(1)} kg</span>
                 <span style={{ color:'#3B82F6', fontSize:12, minWidth:52 }}>{r.waist ? `${r.waist} cm` : '—'}</span>
                 <span style={{ fontSize:13, minWidth:24 }} title={`Pelo: ${r.hair}`}>{hairIcon}</span>
@@ -4331,6 +4409,542 @@ function CookingTab() {
   );
 }
 
+// ─── FULLBODY FUERA DEL GIMNASIO ─────────────────────────────────────────────
+// Ocupa el sitio de la tercera sección (antes "📈 Seguimiento"). Seguimiento NO
+// desaparece: es una subpestaña de aquí, porque la regla de corrección del peso
+// y la analítica del 28/12 caen dentro de estas semanas.
+//
+// Decisión del 13/12/2026 (§46): NO hay versión de descarga ni progresión por
+// semanas. Todas las sesiones son iguales y todas con carga buena —el plan ya no
+// sabe en qué punto del ciclo estás y no debe saberlo—. Las dos versiones que sí
+// existen son por MATERIAL: con gomas y sin absolutamente nada.
+// Claves de localStorage: ta_fb_sets, ta_fb_mode. No se toca ta_track ni ta_labs.
+const FB_ROUNDS = 4;       // vueltas de los bloques A-D, siempre las mismas
+const FB_CORE_ROUNDS = 2;  // bloque E
+
+const FB_MODES = {
+  gomas: {
+    label: '🔗 Con gomas',
+    lead: 'Tres sesiones iguales por semana —lunes, miércoles y viernes—, unos 40 min. Ejercicios por parejas que no compiten entre sí, para que el pulso no baje sin perder calidad. Material: tubos con asas y ancla de puerta, y minibandas.',
+    how: 'Haz A1, descansa 40 s, A2, descansa 90 s, y repite hasta completar las 4 vueltas. Luego B, C y D, y al final el bloque E a 2 vueltas. Marca cada serie al terminarla y el descanso de 40 s arranca solo. El tempo 3-1-1 es 3 s bajando, 1 s de pausa y 1 s subiendo. La vuelta, siempre frenada: la goma tira más fuerte justo ahí.',
+    blocks: [
+      { k: 'A', t: 'Sentadilla + empuje', ex: [
+        { n: 'Sentadilla con goma', r: '10-15 · goma fuerte', tp: '3-1-2', fig: 'A0', band: true,
+          x: 'Pisa la goma con los dos pies, asas a la altura de los hombros. Baja hasta donde la rodilla vaya cómoda; la goma carga sobre todo arriba, así que sube con intención. Si te sobran repeticiones, junta dos gomas.' },
+        { n: 'Flexiones con goma', r: '8-12 · goma ligera por la espalda', tp: '3-1-1', fig: 'A1', band: true,
+          x: 'Goma por la espalda a la altura de las escápulas, un asa en cada mano. Codo sin bloquear arriba y cortar a la primera quemazón.' },
+      ]},
+      { k: 'B', t: 'Cadera + tirón', ex: [
+        { n: 'Puente de glúteo con goma', r: '12-15 · goma fuerte, o a una pierna con la media', tp: '2-2-1', fig: 'B0', band: true,
+          x: 'Boca arriba, goma por encima de la cadera y sujeta con las manos contra el suelo a los lados. 2 s apretando arriba.' },
+        { n: 'Remo con goma en la puerta', r: '10-12 · goma fuerte', tp: '3-0-1', fig: 'B1', band: true,
+          x: 'Ancla de puerta a la altura del pecho, puerta cerrada hacia el lado contrario a ti. Codos pegados, escápulas atrás. Para subir carga, un paso más lejos de la puerta.' },
+      ]},
+      { k: 'C', t: 'Pierna unilateral + hombro', ex: [
+        { n: 'Split squat con goma, mano en la pared', r: '8-10/pierna', tp: '3-0-1', fig: 'C0', band: true,
+          x: 'Pisa la goma con el pie de delante, un asa en la mano contraria a la pared. Sin pie elevado. Si molesta la rodilla, quítalo y suma una serie de puente.' },
+        { n: 'Press de hombro con goma', r: '10-12 · goma media', tp: '3-0-1', fig: 'C1', band: true,
+          x: 'Pisa la goma y empuja hacia arriba desde los hombros. Codo sin bloquear arriba; si el codo avisa, baja a la ligera.' },
+      ]},
+      { k: 'D', t: 'Isquios + espalda alta', ex: [
+        { n: 'Curl femoral boca abajo con goma', r: '10-12 · goma media', tp: 'bajada 4 s', fig: 'D0', band: true,
+          x: 'Ancla de puerta abajo del todo, goma en los tobillos, tumbado boca abajo mirando hacia el lado contrario a la puerta. Tira fuerte y vuelve frenando 4 s: el mismo principio que el leg curl del gimnasio.' },
+        { n: 'Face pull con goma', r: '15-20 · goma media', tp: '2-1-2', fig: 'D1', band: true,
+          x: 'Ancla de puerta a la altura de la cara. Tira hacia la frente abriendo los codos; es el deltoides posterior del plan.' },
+      ]},
+      { k: 'E', t: 'Core y cadera · al final, 2 vueltas', core: true, ex: [
+        { n: 'Pallof con goma', r: '40 s/lado', tp: '—', fig: 'E0', band: true,
+          x: 'Ancla de puerta a la altura del pecho, de lado a la puerta, brazos estirados al frente sin dejar que la goma te gire.' },
+        { n: 'Paseo lateral con minibanda', r: '15 pasos/lado', tp: '—', fig: 'E1', band: true,
+          x: 'Minibanda por encima de las rodillas, media sentadilla, pasos cortos. Es la abducción de prevención de cadera.' },
+        { n: 'Dead bug', r: '10/lado', tp: 'lento', fig: 'E2',
+          x: 'Lumbar pegada al suelo todo el rato.' },
+        { n: 'Plancha lateral', r: '40 s/lado', tp: '—', fig: 'E3',
+          x: 'Cadera alta, cuerpo en línea.' },
+      ]},
+    ],
+  },
+  nada: {
+    label: '🚫 Sin material',
+    lead: 'Mismo esquema, sin nada: suelo y una pared. Con peso corporal la carga no se puede subir, así que la sube el tempo, la pausa y el trabajo a una pierna. Las series van de verdad cerca del fallo, porque es lo único que queda para que el estímulo llegue.',
+    how: 'Mismo orden y mismos descansos que con gomas: A1, 40 s, A2, 90 s, cuatro vueltas, y el bloque E a dos. Donde pone 4-1-1, son 4 s bajando. Si una serie sale fácil, antes de añadir repeticiones alarga la bajada o pasa a una pierna.',
+    blocks: [
+      { k: 'A', t: 'Pierna unilateral + empuje', ex: [
+        { n: 'Split squat lento, mano en la pared', r: '8-12/pierna', tp: '3-1-1', fig: 'C0',
+          x: 'Pie de atrás apoyado en el suelo, sin elevar. La mano en la pared solo equilibra, no empuja. Si molesta la rodilla, quítalo y suma una serie de puente a una pierna.' },
+        { n: 'Flexiones con pausa', r: '8-15', tp: '4-1-1', fig: 'A1',
+          x: 'Bajada de 4 s y 1 s de pausa abajo sin apoyar el pecho. Codo sin bloquear arriba y cortar a la primera quemazón. Si salen 15 limpias, alarga la bajada a 5 s antes de buscar más repeticiones.' },
+      ]},
+      { k: 'B', t: 'Cadera + espalda alta', ex: [
+        { n: 'Puente de glúteo a una pierna', r: '12-15/pierna', tp: '2-2-1', fig: 'B0',
+          x: 'La pierna libre, estirada en el aire a la altura de la rodilla contraria. 2 s apretando arriba, sin arquear la lumbar.' },
+        { n: 'Y-T-W boca abajo', r: '10 de cada posición', tp: 'lento', fig: 'P1',
+          x: 'Tumbado boca abajo, frente apoyada, brazos despegados del suelo: primero en Y, luego en T, luego en W. Sube desde las escápulas, no desde las manos.' },
+      ]},
+      { k: 'C', t: 'Sentadilla + hombro', ex: [
+        { n: 'Sentadilla con pausa de 3 s', r: '15-20', tp: '4-3-1', fig: 'A0',
+          x: 'Baja 4 s, aguanta 3 s abajo sin rebotar y sube. La pausa es la carga: si no quema, estás bajando poco o subiendo con rebote.' },
+        { n: 'Pike push-up', r: '8-12', tp: '3-1-1', fig: 'P0',
+          x: 'Manos en el suelo y cadera alta, en V. La cabeza baja entre las manos. Codo sin bloquear arriba; si el codo avisa, vuelve al press contra la pared en isométrico.' },
+      ]},
+      { k: 'D', t: 'Isquios + tirón', ex: [
+        { n: 'Peso muerto rumano a una pierna', r: '10-12/pierna', tp: '4-0-1', fig: 'P2',
+          x: 'Rodilla casi estirada, cadera atrás, espalda recta, la pierna libre sube hacia atrás en línea con el tronco. Baja 4 s hasta notar el isquio y sube sin tirón.' },
+        { n: 'Remo isométrico autorresistido', r: '5 × 10 s/lado', tp: '—',
+          x: 'Codo pegado al costado, tira con una mano contra la resistencia de la otra, 10 s al 70-80 %. Es sinceramente el punto flojo de entrenar sin nada: el tirón apenas se puede cargar, así que es lo que primero se recupera al volver al gimnasio.' },
+      ]},
+      { k: 'E', t: 'Core y cadera · al final, 2 vueltas', core: true, ex: [
+        { n: 'Plancha con toque de hombro', r: '20 toques', tp: '—',
+          x: 'En plancha alta, toca el hombro contrario sin que la cadera gire. Pies separados si te cuesta.' },
+        { n: 'Abducción tumbado de lado', r: '15-20/lado', tp: '2-1-2', fig: 'P3',
+          x: 'De lado, cuerpo en línea, sube la pierna de arriba sin rotarla hacia delante. Es la prevención de cadera cuando no hay minibanda.' },
+        { n: 'Dead bug', r: '10/lado', tp: 'lento', fig: 'E2',
+          x: 'Lumbar pegada al suelo todo el rato.' },
+        { n: 'Plancha lateral', r: '40 s/lado', tp: '—', fig: 'E3',
+          x: 'Cadera alta, cuerpo en línea.' },
+      ]},
+    ],
+  },
+};
+
+const FB_MOB = [
+  ['Dorsiflexión rodilla a pared', '2×10 + 60 s por pierna'],
+  ['Psoas de pie, pie atrás en una silla', '3×30-45 s/lado, pelvis en retroversión'],
+  ['Isquios boca arriba (con goma, o con la pierna abrazada)', '3×45 s/lado, la otra pierna estirada en el suelo'],
+  ['Aductores boca arriba, pierna abierta al lado', '3×45 s/lado, sin forzar el final del rango'],
+  ['Cuádriceps de pie', '2×45 s/lado'],
+  ['Open book + gato-camello', '2×8/lado + 10'],
+  ['Pasos de hombro (con goma ligera o con una toalla), agarre ancho', '2×10, lento, sin forzar'],
+  ['Cadera (prevención): isométrico sentado + puente', '4×30 s · 3×12, dos de los tres días'],
+];
+
+// Poses de las animaciones de palitos. Cada figura tiene dos fotogramas (A y B)
+// y se interpola entre ellos; `band` es la goma (solo se dibuja si el ejercicio
+// la lleva), `door` el poste de la puerta, `d` la duración de ida y vuelta y `h`
+// las pausas en los extremos.
+const FB_POSE = {
+  A0: { A: { h:[100,25], s:[100,38], p:[100,72], k:[102,100], a:[100,127], t:[111,128], e:[107,56], w:[108,38] },
+        B: { h:[107,57], s:[102,68], p:[86,100], k:[114,104], a:[100,127], t:[111,128], e:[113,86], w:[111,68] },
+        band: [[100,129], 'w'], d: [3, 1.2] },
+  A1: { A: { h:[141,82], s:[128,88], p:[86,104], k:[62,115], a:[40,124], t:[36,128], e:[127,108], w:[130,128] },
+        B: { h:[142,109], s:[128,114], p:[86,119], k:[62,122], a:[40,125], t:[36,128], e:[112,112], w:[130,128] },
+        band: ['w', ['s',-4,-4], ['p',0,-4]], d: [3, 1.2] },
+  B0: { A: { h:[30,119], s:[44,122], p:[78,124], k:[100,100], a:[114,126], t:[122,127], e:[60,126], w:[74,126] },
+        B: { h:[30,119], s:[44,122], p:[78,102], k:[102,98], a:[114,126], t:[122,127], e:[60,126], w:[74,126] },
+        band: ['w', ['p',0,-5], [86,127]], d: [1, 2], h: [0.6, 2] },
+  B1: { A: { h:[118,26], s:[120,39], p:[122,73], k:[120,100], a:[122,127], t:[112,128], e:[100,42], w:[80,44] },
+        B: { h:[118,26], s:[120,39], p:[122,73], k:[120,100], a:[122,127], t:[112,128], e:[138,50], w:[116,46] },
+        band: [[18,44], 'w'], door: 18, d: [1, 3] },
+  C0: { A: { h:[101,25], s:[100,38], p:[100,72], k:[116,99], a:[122,127], t:[132,128], k2:[90,99], a2:[76,122], t2:[70,128], e:[102,58], w:[104,78] },
+        B: { h:[101,51], s:[100,64], p:[100,98], k:[126,100], a:[122,127], t:[132,128], k2:[94,124], a2:[72,125], t2:[66,128], e:[102,84], w:[104,104] },
+        band: [[122,129], 'w'], d: [3, 1.2] },
+  C1: { A: { h:[100,25], s:[100,38], p:[100,72], k:[102,100], a:[100,127], t:[111,128], e:[107,56], w:[108,38] },
+        B: { h:[100,25], s:[100,38], p:[100,72], k:[102,100], a:[100,127], t:[111,128], e:[106,19], w:[107,-1] },
+        band: [[100,129], 'w'], d: [1.2, 3] },
+  D0: { A: { h:[152,117], s:[138,122], p:[102,124], k:[74,125], a:[46,125], t:[42,128], e:[154,127], w:[166,125] },
+        B: { h:[152,117], s:[138,122], p:[102,124], k:[74,125], a:[86,100], t:[89,93], e:[154,127], w:[166,125] },
+        band: [[18,125], 'a'], door: 18, d: [1, 4] },
+  D1: { A: { h:[118,26], s:[120,39], p:[122,73], k:[120,100], a:[122,127], t:[112,128], e:[101,36], w:[81,32] },
+        B: { h:[118,26], s:[120,39], p:[122,73], k:[120,100], a:[122,127], t:[112,128], e:[137,29], w:[118,17] },
+        band: [[18,28], 'w'], door: 18, d: [1, 2] },
+  E0: { A: { h:[100,22], s:[88,36], s2:[112,36], p:[92,72], p2:[108,72], k:[90,100], k2:[110,100], a:[88,127], a2:[112,127], t:[84,128], t2:[116,128], e:[84,58], e2:[116,58], w:[98,50], w2:[102,50] },
+        B: { h:[100,22], s:[88,36], s2:[112,36], p:[92,72], p2:[108,72], k:[90,100], k2:[110,100], a:[88,127], a2:[112,127], t:[84,128], t2:[116,128], e:[94,46], e2:[106,46], w:[99,44], w2:[101,44] },
+        band: [[16,52], 'w'], door: 16, front: true, d: [1.5, 1.5], h: [0.6, 2] },
+  E1: { A: { h:[100,34], s:[88,46], s2:[112,46], p:[92,80], p2:[108,80], k:[88,104], k2:[112,104], a:[88,127], a2:[112,127], t:[84,128], t2:[116,128], e:[80,64], e2:[120,64], w:[92,78], w2:[108,78] },
+        B: { h:[104,34], s:[92,46], s2:[116,46], p:[96,80], p2:[112,80], k:[90,104], k2:[124,104], a:[88,127], a2:[130,127], t:[84,128], t2:[134,128], e:[84,64], e2:[124,64], w:[96,78], w2:[112,78] },
+        band: [['k',0,-8], ['k2',0,-8]], front: true, d: [0.9, 0.9], h: [0.3, 0.3] },
+  E2: { A: { h:[30,116], s:[44,120], p:[78,122], k:[80,94], a:[104,94], t:[110,90], e:[46,100], w:[48,80] },
+        B: { h:[30,116], s:[44,120], p:[78,122], k:[80,94], a:[104,94], t:[110,90], e:[26,112], w:[8,114], e2:[46,100], w2:[48,80], k2:[104,112], a2:[130,118], t2:[134,112] },
+        d: [3, 2] },
+  E3: { A: { h:[140,90], s:[126,98], p:[80,120], k:[56,123], a:[32,125], t:[28,128], e:[126,126], w:[144,126], e2:[112,102], w2:[96,108] },
+        B: { h:[140,90], s:[126,98], p:[80,111], k:[56,118], a:[32,125], t:[28,128], e:[126,126], w:[144,126], e2:[112,100], w2:[96,105] },
+        d: [1.5, 1.5], h: [0.6, 3] },
+  // Pike push-up: cadera alta en V, la cabeza baja entre las manos.
+  P0: { A: { h:[72,100], s:[62,88], p:[106,44], k:[128,86], a:[150,126], t:[158,128], e:[53,108], w:[44,127] },
+        B: { h:[38,116], s:[56,106], p:[102,52], k:[126,90], a:[150,126], t:[158,128], e:[66,118], w:[44,127] },
+        d: [3, 1.2], h: [0.5, 0.8] },
+  // Y-T-W boca abajo: los brazos se despegan del suelo, el tronco no.
+  P1: { A: { h:[150,117], s:[136,121], p:[100,124], k:[72,125], a:[44,125], t:[40,128], e:[162,127], w:[178,128] },
+        B: { h:[148,109], s:[134,115], p:[100,123], k:[72,125], a:[44,125], t:[40,128], e:[164,107], w:[180,93] },
+        d: [1.5, 1.5], h: [0.5, 1.2] },
+  // Peso muerto rumano a una pierna: la pierna libre sube en línea con el tronco.
+  P2: { A: { h:[100,25], s:[100,38], p:[100,72], k:[102,100], a:[100,127], t:[111,128], k2:[100,100], a2:[100,127], t2:[111,128], e:[104,56], w:[106,74] },
+        B: { h:[48,70], s:[62,72], p:[100,80], k:[104,104], a:[102,127], t:[113,128], k2:[128,74], a2:[152,66], t2:[160,63], e:[62,92], w:[64,110] },
+        d: [3, 2], h: [0.5, 0.8] },
+  // Abducción tumbado de lado: sube la pierna de arriba, la de abajo no se mueve.
+  P3: { A: { h:[36,118], s:[52,120], p:[90,122], k:[114,124], a:[138,126], t:[144,128], k2:[114,124], a2:[138,126], t2:[144,128], e:[60,126], w:[74,126] },
+        B: { h:[36,118], s:[52,120], p:[90,122], k:[114,111], a:[138,100], t:[144,97], k2:[114,124], a2:[138,126], t2:[144,128], e:[60,126], w:[74,126] },
+        d: [1.2, 1.4], h: [0.4, 0.8] },
+};
+
+// Los puntos del lado lejano (s2, p2…) se copian del cercano cuando la pose no
+// los define: así una figura de perfil se escribe con la mitad de números.
+const FB_PAIRS = [['s2','s'], ['p2','p'], ['k2','k'], ['a2','a'], ['t2','t'], ['e2','e'], ['w2','w']];
+for (const id in FB_POSE) {
+  for (const frame of ['A', 'B']) {
+    const o = { ...FB_POSE[id][frame] };
+    for (const [far, near] of FB_PAIRS) if (!o[far]) o[far] = o[near];
+    FB_POSE[id][frame] = o;
+  }
+}
+
+const FB_NEAR = 'stroke="#e2e8f0" stroke-width="5"';
+const FB_FAR  = 'stroke="#64748b" stroke-width="4" opacity="0.55"';
+const FB_BAND = 'stroke="#f59e0b" stroke-width="2.5"';
+
+const fbPt = (P, s) => (typeof s === 'string' ? P[s] : (typeof s[0] === 'string' ? [P[s[0]][0] + s[1], P[s[0]][1] + s[2]] : s));
+
+function fbPath(P, keys, style) {
+  const d = keys.map(k => {
+    const q = typeof k === 'string' ? P[k] : k;
+    return q[0].toFixed(1) + ' ' + q[1].toFixed(1);
+  }).join('L');
+  return `<path fill="none" stroke-linecap="round" stroke-linejoin="round" ${style} d="M${d}"/>`;
+}
+
+function fbDraw(f, u, withBand) {
+  const P = {};
+  for (const k in f.A) P[k] = [f.A[k][0] + (f.B[k][0] - f.A[k][0]) * u, f.A[k][1] + (f.B[k][1] - f.A[k][1]) * u];
+  const mid = [(P.s[0] + P.s2[0]) / 2, (P.s[1] + P.s2[1]) / 2];
+  let h = '<line x1="0" y1="129" x2="200" y2="129" stroke="#334155" stroke-width="2"/>';
+  if (f.door && withBand) h += `<path fill="none" stroke="#475569" stroke-width="2" d="M${f.door - 5} 129V-4H${f.door + 5}V129"/>`;
+  const far = f.front ? FB_NEAR : FB_FAR;
+  h += fbPath(P, ['s2','e2','w2'], far) + fbPath(P, ['p2','k2','a2','t2'], far);
+  h += fbPath(P, ['s','s2','p2','p','s'], FB_NEAR)
+     + fbPath(P, [mid, 'h'], FB_NEAR)
+     + fbPath(P, ['p','k','a','t'], FB_NEAR)
+     + fbPath(P, ['s','e','w'], FB_NEAR);
+  if (f.band && withBand) {
+    const b = f.band.map(s => fbPt(P, s));
+    h += fbPath(P, b, FB_BAND);
+    if (f.door) h += `<circle cx="${b[0][0].toFixed(1)}" cy="${b[0][1].toFixed(1)}" r="3" fill="#f59e0b"/>`;
+  }
+  h += `<circle cx="${P.h[0].toFixed(1)}" cy="${P.h[1].toFixed(1)}" r="8" fill="#e2e8f0"/>`;
+  return h;
+}
+
+const fbEase = x => x * x * (3 - 2 * x);
+
+// Ciclo: pausa arriba, fase lenta, pausa abajo, vuelta. Los tiempos salen del
+// tempo del ejercicio, así que la animación enseña el ritmo, no solo el gesto.
+function fbPhase(f, t) {
+  const [hA, hB] = f.h || [0.6, 0.6];
+  const [d0, d1] = f.d;
+  const T = hA + d0 + hB + d1;
+  let x = t % T;
+  if (x < hA) return 0;
+  x -= hA;
+  if (x < d0) return fbEase(x / d0);
+  x -= d0;
+  if (x < hB) return 1;
+  return 1 - fbEase((x - hB) / d1);
+}
+
+function FbFigure({ fid, band, name }) {
+  const ref = useRef(null);
+  const f = fid ? FB_POSE[fid] : null;
+  useEffect(() => {
+    const el = ref.current;
+    if (!f || !el) return;
+    let reduce = false;
+    try { reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch {}
+    if (reduce) { el.innerHTML = fbDraw(f, 1, band); return; }
+    let raf = 0, last = 0, visible = true, io = null;
+    try {
+      if (typeof IntersectionObserver !== 'undefined') {
+        visible = false;
+        io = new IntersectionObserver(entries => entries.forEach(e => { visible = e.isIntersecting; }));
+        io.observe(el);
+      }
+    } catch {}
+    const loop = (ts) => {
+      raf = requestAnimationFrame(loop);
+      if (!visible || ts - last < 33) return;
+      last = ts;
+      el.innerHTML = fbDraw(f, fbPhase(f, ts / 1000), band);
+    };
+    raf = requestAnimationFrame(loop);
+    return () => { cancelAnimationFrame(raf); if (io) io.disconnect(); };
+  }, [f, band]);
+  if (!f) return null;
+  return (
+    <svg
+      ref={ref}
+      viewBox="0 -14 200 150"
+      role="img"
+      aria-label={`Animación del ejercicio: ${name}`}
+      style={{ display: 'block', width: '100%', maxWidth: 300, height: 'auto', background: '#0f172a', borderRadius: 10, margin: '10px 0 2px' }}
+      dangerouslySetInnerHTML={{ __html: fbDraw(f, 0, band) }}
+    />
+  );
+}
+
+function loadFbSets() {
+  try { const s = localStorage.getItem('ta_fb_sets'); return s ? JSON.parse(s) : {}; } catch { return {}; }
+}
+function loadFbMode() {
+  try { return localStorage.getItem('ta_fb_mode') === 'nada' ? 'nada' : 'gomas'; } catch { return 'gomas'; }
+}
+
+const FB_WEEK = [['L','Full',1], ['M','Mov',0], ['X','Full',1], ['J','Mov',0], ['V','Full',1], ['S','Mov',0], ['D','Libre',0]];
+
+function FullbodyTab() {
+  const rest = useRest();
+  const [mode, setMode] = useState(loadFbMode);
+  const [done, setDone] = useState(loadFbSets);
+  const cfg = FB_MODES[mode];
+
+  const pickMode = (m) => {
+    setMode(m);
+    try { localStorage.setItem('ta_fb_mode', m); } catch {}
+  };
+
+  // Marcar una serie arranca solo el descanso de 40 s. El efecto va fuera del
+  // actualizador de estado a propósito.
+  const toggle = (key, name, rounds) => {
+    const next = { ...done };
+    if (next[key]) delete next[key]; else next[key] = true;
+    setDone(next);
+    try { localStorage.setItem('ta_fb_sets', JSON.stringify(next)); } catch {}
+    if (next[key] && rest) rest.start(`fb-${name}`, name, 40, rounds);
+  };
+
+  // Solo borra las series de la versión que estás viendo.
+  const clearMode = () => {
+    const next = {};
+    for (const k in done) if (!k.startsWith(mode + '-')) next[k] = done[k];
+    setDone(next);
+    try { localStorage.setItem('ta_fb_sets', JSON.stringify(next)); } catch {}
+  };
+
+  return (
+    <div>
+      {/* Selector de material */}
+      <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
+        {['gomas', 'nada'].map(m => (
+          <button key={m} onClick={() => pickMode(m)} style={{
+            flex: 1, padding: '10px 6px', borderRadius: 8, cursor: 'pointer',
+            border: `1px solid ${mode === m ? '#38bdf8' : '#334155'}`,
+            background: mode === m ? '#0c4a6e' : '#1e293b',
+            color: mode === m ? '#e0f2fe' : '#64748b',
+            fontWeight: 700, fontSize: 13,
+          }}>
+            {FB_MODES[m].label}
+          </button>
+        ))}
+      </div>
+
+      {/* Semana */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0,1fr))', gap: 4, marginBottom: 12 }}>
+        {FB_WEEK.map(([d, what, on], i) => (
+          <div key={i} style={{
+            background: on ? '#0c4a6e' : '#1e293b', borderRadius: 8, padding: '6px 2px',
+            textAlign: 'center', fontSize: 11, fontWeight: 700,
+            color: on ? '#e0f2fe' : '#64748b',
+          }}>
+            {d}<br/>{what}
+          </div>
+        ))}
+      </div>
+
+      <div style={{
+        background: '#0f172a', border: '1px solid #334155', borderRadius: 10,
+        padding: '12px 14px', marginBottom: 12, color: '#94a3b8', fontSize: 12.5, lineHeight: 1.7
+      }}>
+        <div style={{ color: '#f8fafc', fontWeight: 700, marginBottom: 6, fontSize: 13 }}>
+          🎒 {FB_ROUNDS} vueltas · 1-2 repeticiones en reserva · todas las semanas igual
+        </div>
+        {cfg.lead}<br/><br/>
+        {cfg.how}
+      </div>
+
+      {/* La regla que sustituye a las semanas */}
+      <div style={{
+        background: '#1e293b', border: '1px solid #38bdf8', borderRadius: 10,
+        padding: '12px 14px', marginBottom: 14, color: '#94a3b8', fontSize: 12.5, lineHeight: 1.7
+      }}>
+        <div style={{ color: '#e0f2fe', fontWeight: 700, marginBottom: 6, fontSize: 13 }}>
+          📌 No hay semanas fáciles ni semanas duras
+        </div>
+        Este plan no sabe en qué punto del ciclo estás y no le hace falta: <b style={{ color: '#e2e8f0' }}>todas
+        las sesiones son iguales y todas con carga buena</b>. Mantener lo conseguido necesita intensidad, no
+        volumen, así que lo que no se negocia es llegar a <b style={{ color: '#e2e8f0' }}>1-2 repeticiones en
+        reserva</b> en cada serie.<br/><br/>
+        <b style={{ color: '#e2e8f0' }}>Subir carga, no repeticiones.</b> Cuando llegues al tope del rango
+        dejando 1-2 en reserva: goma más fuerte, dos gomas juntas, un paso más lejos del ancla, o el mismo
+        ejercicio a una pierna. Sin gomas: alarga la bajada o añade pausa antes de buscar más repeticiones.<br/><br/>
+        <b style={{ color: '#e2e8f0' }}>La descarga se gana, no se programa.</b> Si dos sesiones seguidas no
+        llegas ni al mínimo del rango, o el codo o la rodilla avisan, baja a 2 vueltas tres o cuatro días y
+        vuelve. Eso es una descarga de verdad; una semana floja de calendario, cuando no hay fecha de vuelta
+        ni de test, solo es trabajo perdido.
+      </div>
+
+      {/* Descansos sueltos */}
+      <div style={{ display: 'flex', gap: 6, marginBottom: 14, alignItems: 'center' }}>
+        <span style={{ color: '#64748b', fontSize: 12, fontWeight: 700 }}>Descanso</span>
+        <button onClick={() => rest && rest.start('fb-rest-40', 'Circuito · entre A1 y A2', 40, FB_ROUNDS)} style={{
+          padding: '8px 14px', borderRadius: 999, cursor: 'pointer', border: '1px solid #334155',
+          background: '#0f172a', color: '#94a3b8', fontWeight: 700, fontSize: 12,
+        }}>⏱ 40 s</button>
+        <button onClick={() => rest && rest.start('fb-rest-90', 'Circuito · fin de vuelta', 90, FB_ROUNDS)} style={{
+          padding: '8px 14px', borderRadius: 999, cursor: 'pointer', border: '1px solid #334155',
+          background: '#0f172a', color: '#94a3b8', fontWeight: 700, fontSize: 12,
+        }}>⏱ 90 s</button>
+      </div>
+
+      <div style={{ color: '#64748b', fontSize: 11.5, lineHeight: 1.6, marginBottom: 14 }}>
+        {mode === 'gomas' ? (
+          <>En las animaciones, la línea <b style={{ color: '#f59e0b' }}>naranja</b> es la goma; el poste gris de
+          la izquierda, la puerta con el ancla. Las extremidades claras son las del lado lejano. El ritmo sigue
+          el tempo: la bajada es la parte lenta.</>
+        ) : (
+          <>En las animaciones, las extremidades claras son las del lado lejano, y el ritmo sigue el tempo: la
+          bajada es la parte lenta. Dos ejercicios no llevan dibujo porque no hay postura que dibujar.</>
+        )}
+      </div>
+
+      {/* Bloques */}
+      {cfg.blocks.map(blk => {
+        const rounds = blk.core ? FB_CORE_ROUNDS : FB_ROUNDS;
+        return (
+          <div key={blk.k} style={{ border: '1px solid #334155', borderRadius: 12, marginBottom: 14, overflow: 'hidden' }}>
+            <div style={{
+              background: '#1e293b', padding: '10px 14px', display: 'flex',
+              justifyContent: 'space-between', alignItems: 'center', gap: 8,
+            }}>
+              <span style={{ color: '#f8fafc', fontWeight: 700, fontSize: 14.5 }}>{blk.k} · {blk.t}</span>
+              <span style={{ color: '#64748b', fontWeight: 700, fontSize: 11.5, whiteSpace: 'nowrap' }}>{rounds} vueltas</span>
+            </div>
+            {blk.ex.map((ex, i) => {
+              const key = `${mode}-${blk.k}${i}`;
+              return (
+                <div key={ex.n} style={{ padding: '12px 14px', borderTop: '1px solid #334155' }}>
+                  <div style={{ color: '#f8fafc', fontWeight: 700, fontSize: 14 }}>{blk.k}{i + 1} · {ex.n}</div>
+                  <div style={{ fontSize: 12.5, fontWeight: 700, margin: '4px 0', color: '#94a3b8' }}>
+                    <span style={{ color: '#f59e0b' }}>{ex.r}</span> · tempo {ex.tp}
+                  </div>
+                  <FbFigure fid={ex.fig} band={!!ex.band} name={ex.n} />
+                  <div style={{ color: '#94a3b8', fontSize: 12.5, lineHeight: 1.65, marginTop: 4 }}>{ex.x}</div>
+                  <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+                    {Array.from({ length: rounds }, (_, j) => {
+                      const sk = `${key}-${j}`;
+                      const ok = !!done[sk];
+                      return (
+                        <button key={j} onClick={() => toggle(sk, ex.n, rounds)} aria-label={`Serie ${j + 1}`} style={{
+                          width: 46, height: 42, borderRadius: 10, cursor: 'pointer', fontWeight: 700, fontSize: 14,
+                          border: `2px solid ${ok ? '#38bdf8' : '#334155'}`,
+                          background: ok ? '#38bdf8' : 'transparent',
+                          color: ok ? '#0f172a' : '#94a3b8',
+                        }}>{j + 1}</button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        );
+      })}
+
+      <button onClick={clearMode} style={{
+        padding: '10px 16px', borderRadius: 10, cursor: 'pointer', border: '2px solid #334155',
+        background: 'transparent', color: '#94a3b8', fontWeight: 700, fontSize: 12.5, marginBottom: 18,
+      }}>Borrar las series marcadas</button>
+
+      {/* Las calorías */}
+      <div style={{
+        background: '#0f172a', border: '1px solid #334155', borderRadius: 10,
+        padding: '12px 14px', marginBottom: 12, color: '#94a3b8', fontSize: 12.5, lineHeight: 1.7
+      }}>
+        <div style={{ color: '#f8fafc', fontWeight: 700, marginBottom: 6, fontSize: 13 }}>
+          🚶 Las calorías salen de caminar, no del circuito
+        </div>
+        Una sesión de 40 min como esta gasta del orden de <b style={{ color: '#e2e8f0' }}>250-300 kcal</b> a tu peso;
+        10.000 pasos, unas <b style={{ color: '#e2e8f0' }}>350</b>. El circuito sirve para conservar músculo y fuerza;
+        lo que mueve el déficit es comer según el plan y caminar <b style={{ color: '#e2e8f0' }}>9.000-12.000 pasos al día</b>.
+        Cuestas arriba y escaleras subiendo, sí; bajadas largas, no.
+      </div>
+
+      <div style={{
+        background: '#450a0a', border: '1px solid #EF4444', borderRadius: 10,
+        padding: '12px 14px', marginBottom: 12, color: '#fecaca', fontSize: 12.5, lineHeight: 1.7
+      }}>
+        <div style={{ color: '#fff1f2', fontWeight: 700, marginBottom: 6, fontSize: 13 }}>
+          ⚠ Fuera, sin excepción
+        </div>
+        Saltos, burpees, correr, fondos en silla, extensión de tríceps y elevaciones de piernas estiradas.
+        <b style={{ color: '#fff1f2' }}> Codo:</b> no bloquear arriba y cortar la serie a la primera quemazón —
+        ir al fallo absoluto en los empujes es exactamente como volvió la última vez, por eso el plan pide 1-2
+        en reserva y no 0. Si la rodilla protesta, el <b style={{ color: '#fff1f2' }}>split squat</b> es lo
+        primero que se quita, y sus series pasan al puente de glúteo.
+      </div>
+
+      {mode === 'gomas' ? (
+        <div style={{
+          background: '#1e293b', border: '1px solid #334155', borderRadius: 10,
+          padding: '12px 14px', marginBottom: 18, color: '#94a3b8', fontSize: 12.5, lineHeight: 1.7
+        }}>
+          <div style={{ color: '#f8fafc', fontWeight: 700, marginBottom: 6, fontSize: 13 }}>
+            🔗 Las gomas, antes de cada sesión
+          </div>
+          Mira que no tengan grietas ni cortes cerca de las asas. El ancla va en el lado de las bisagras, con la
+          puerta cerrada y abriendo hacia el lado contrario a ti. Y nunca tires hacia la cara con una goma que no
+          hayas revisado.
+        </div>
+      ) : (
+        <div style={{
+          background: '#1e293b', border: '1px solid #334155', borderRadius: 10,
+          padding: '12px 14px', marginBottom: 18, color: '#94a3b8', fontSize: 12.5, lineHeight: 1.7
+        }}>
+          <div style={{ color: '#f8fafc', fontWeight: 700, marginBottom: 6, fontSize: 13 }}>
+            🚫 Qué se mantiene y qué no, sin material
+          </div>
+          Empuje, cuádriceps, glúteo y core se mantienen bien: el tempo y el trabajo a una pierna dan carga de
+          sobra. <b style={{ color: '#e2e8f0' }}>El tirón es el agujero</b> —sin nada de donde colgarse no hay
+          forma de cargar la espalda—, así que Y-T-W y el isométrico son contención, no mantenimiento, y la
+          espalda será lo que más haya bajado al volver. Si en algún sitio aparece una barra, un parque con
+          barras o una toalla y una puerta, lo primero que hay que meter es un remo.
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MobilityTab() {
+  return (
+    <div>
+      <div style={{
+        background: '#0f172a', border: '1px solid #334155', borderRadius: 10,
+        padding: '12px 14px', marginBottom: 14, color: '#94a3b8', fontSize: 12.5, lineHeight: 1.7
+      }}>
+        <div style={{ color: '#f8fafc', fontWeight: 700, marginBottom: 6, fontSize: 13 }}>
+          🧘 Martes, jueves y sábado · 15 min
+        </div>
+        Estiramientos sostenidos, sin rebotes. Para ganar rango hace falta frecuencia: tres días cortos rinden
+        más que uno largo.
+      </div>
+
+      {FB_MOB.map(([name, dose]) => (
+        <div key={name} style={{
+          background: '#1e293b', border: '1px solid #334155', borderRadius: 10,
+          padding: '10px 14px', marginBottom: 8,
+        }}>
+          <div style={{ color: '#f8fafc', fontWeight: 700, fontSize: 13.5 }}>{name}</div>
+          <div style={{ color: '#94a3b8', fontSize: 12.5, marginTop: 2 }}>{dose}</div>
+        </div>
+      ))}
+
+      <div style={{
+        background: '#450a0a', border: '1px solid #EF4444', borderRadius: 10,
+        padding: '12px 14px', margin: '14px 0 18px', color: '#fecaca', fontSize: 12.5, lineHeight: 1.7
+      }}>
+        <b style={{ color: '#fff1f2' }}>Fuera:</b> paloma, mariposa forzada y 90/90 con transiciones.
+        Es el gesto que te enganchaba la cadera.
+      </div>
+    </div>
+  );
+}
+
 const SECTIONS = [
   { id: 'entrenamiento', label: '🏋️ Entrenamiento', subtabs: [
       { id: 'plan', label: 'Plan' },
@@ -4342,8 +4956,13 @@ const SECTIONS = [
       { id: 'cocina', label: '👨‍🍳 Cocina' },
       { id: 'supps', label: '💊 Suplementos' },
   ]},
-  { id: 'seguimiento', label: '📈 Seguimiento', subtabs: [
-      { id: 'control', label: 'Peso · Pelo · Analítica' },
+  // Mientras dure el viaje sin gimnasio, la tercera sección es el fullbody con
+  // gomas. Seguimiento no se borra: baja a subpestaña, porque la regla de
+  // corrección del peso y la analítica del 28/12 caen dentro de estas semanas.
+  { id: 'viaje', label: '🎒 Sin gimnasio', subtabs: [
+      { id: 'fullbody', label: 'Fullbody' },
+      { id: 'movilidad', label: 'Movilidad' },
+      { id: 'control', label: '📈 Seguimiento' },
   ]},
 ];
 
@@ -4372,6 +4991,25 @@ export default function App() {
 
   const [section, setSection] = useState('entrenamiento');
   const [sub, setSub] = useState('plan');
+
+  // Peso llegado desde Salud por la URL del atajo. Se ingiere una vez al cargar
+  // y se avisa arriba, porque si no, el dato entra sin que nadie lo vea.
+  const [healthMsg, setHealthMsg] = useState(null);
+  // `healthKey` remonta la pestaña de Seguimiento para que relea ta_track: si la
+  // app ya estaba abierta, cambiar el hash no recarga la página y la tabla se
+  // quedaría con los datos viejos.
+  const [healthKey, setHealthKey] = useState(0);
+  useEffect(() => {
+    const run = () => {
+      const sample = ingestHealthWeight();
+      if (sample) { setHealthMsg(sample); setHealthKey(k => k + 1); }
+    };
+    run();
+    // Con la app ya abierta (icono de la pantalla de inicio), abrir la URL del
+    // atajo solo cambia el hash: sin esto, el peso no entraría nunca.
+    window.addEventListener('hashchange', run);
+    return () => window.removeEventListener('hashchange', run);
+  }, []);
 
   const markDone = (weekI, dayI) => {
     const key = `W${weekI+1}-${DAYS[dayI].name}`;
@@ -4500,6 +5138,28 @@ export default function App() {
         </div>
       </div>
 
+      {/* Aviso de peso importado desde Salud */}
+      {healthMsg && (
+        <div style={{
+          background: '#052e16', border: '1px solid #22C55E', borderRadius: 10,
+          padding: '10px 12px', marginBottom: 10, display: 'flex', alignItems: 'center',
+          gap: 10, flexWrap: 'wrap',
+        }}>
+          <span style={{ color: '#bbf7d0', fontSize: 12.5, fontWeight: 600, flex: 1, minWidth: 180 }}>
+            ⌚ Guardado desde Salud: <b style={{ color: '#f0fdf4' }}>{healthMsg.weight.toFixed(1).replace('.', ',')} kg</b>
+            {' '}del {healthMsg.date.slice(8, 10)}/{healthMsg.date.slice(5, 7)}
+          </span>
+          <button onClick={() => { setSection('viaje'); setSub('control'); setHealthMsg(null); }} style={{
+            padding: '7px 12px', borderRadius: 8, border: '1px solid #22C55E', cursor: 'pointer',
+            background: 'transparent', color: '#bbf7d0', fontWeight: 700, fontSize: 12,
+          }}>Ver</button>
+          <button onClick={() => setHealthMsg(null)} aria-label="Cerrar" style={{
+            padding: '7px 10px', borderRadius: 8, border: 'none', cursor: 'pointer',
+            background: 'transparent', color: '#4ade80', fontWeight: 700, fontSize: 14,
+          }}>×</button>
+        </div>
+      )}
+
       {/* Section tabs */}
       <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
         {SECTIONS.map(s => (
@@ -4539,7 +5199,9 @@ export default function App() {
       {section === 'alimentacion' && sub === 'nutricion' && <NutritionTab weekIdx={weekIdx} />}
       {section === 'alimentacion' && sub === 'cocina' && <CookingTab />}
       {section === 'alimentacion' && sub === 'supps' && <SupplementsTab />}
-      {section === 'seguimiento' && <TrackingTab />}
+      {section === 'viaje' && sub === 'fullbody' && <FullbodyTab />}
+      {section === 'viaje' && sub === 'movilidad' && <MobilityTab />}
+      {section === 'viaje' && sub === 'control' && <TrackingTab key={healthKey} />}
     </div>
     <RestBar />
     </RestProvider>
